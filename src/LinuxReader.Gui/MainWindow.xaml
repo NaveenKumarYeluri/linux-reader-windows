@@ -6,8 +6,10 @@
         mc:Ignorable="d"
         Title="Linux File Reader for Windows (Strict Read-Only)" 
         Icon="Assets/app.ico"
-        Height="760" Width="1180" MinHeight="540" MinWidth="880"
-        WindowStartupLocation="CenterScreen"
+        Height="650" Width="1120" MinHeight="480" MinWidth="760"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         Loaded="Window_Loaded"
         Closing="Window_Closing"
         AllowDrop="True"
@@ -75,8 +77,8 @@
         <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" Padding="12,8">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Orientation="Horizontal">
@@ -110,19 +112,21 @@
                     </Button>
                 </StackPanel>
 
-                <TextBlock Grid.Column="1" Text="💡 Drag files/folders out to Windows to copy • Drop .img/.iso/.raw here to open" 
-                           Foreground="#64748B" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBlock Grid.Column="1" Text="💡 Drag files/folders out to Windows to copy • Drop .img/.iso/.raw here to open"
+                           ToolTip="Drag files/folders out to Windows to copy • Drop .img/.iso/.raw here to open"
+                           Foreground="#64748B" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right"
+                           TextTrimming="CharacterEllipsis" Margin="8,0,4,0"/>
             </Grid>
         </Border>
 
         <!-- 3. Main Workspace Splitter -->
         <Grid Grid.Row="2" Margin="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300" MinWidth="220"/>
+                <ColumnDefinition Width="260" MinWidth="180"/>
                 <ColumnDefinition Width="4"/>
-                <ColumnDefinition Width="*" MinWidth="350"/>
+                <ColumnDefinition Width="*" MinWidth="300"/>
                 <ColumnDefinition Width="4"/>
-                <ColumnDefinition Width="340" MinWidth="260"/>
+                <ColumnDefinition Width="310" MinWidth="230"/>
             </Grid.ColumnDefinitions>
 
             <!-- Left Panel: Disks, Partitions & Folder Navigation -->
@@ -306,11 +310,11 @@
 
         <!-- 4. Bottom Status Bar -->
         <StatusBar Grid.Row="3" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="8,4">
-            <StatusBarItem>
-                <TextBlock x:Name="TxtStatus" Text="Ready. Open an image or scan physical drives to begin." Foreground="#64748B"/>
+            <StatusBarItem DockPanel.Dock="Right" HorizontalAlignment="Right">
+                <TextBlock Text="Immutable Read Access Active" Foreground="#059669" FontWeight="Medium" Margin="10,0,10,0"/>
             </StatusBarItem>
-            <StatusBarItem HorizontalAlignment="Right">
-                <TextBlock Text="Immutable Read Access Active" Foreground="#059669" FontWeight="Medium" Margin="0,0,10,0"/>
+            <StatusBarItem>
+                <TextBlock x:Name="TxtStatus" Text="Ready. Open an image or scan physical drives to begin." Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
             </StatusBarItem>
         </StatusBar>
     </Grid>

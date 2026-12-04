@@ -1,11 +1,13 @@
 ﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
@@ -63,6 +65,122 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
     }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        FitWindowToMonitorWorkArea();
+    }
+
+    private void FitWindowToMonitorWorkArea()
+    {
+        Rect workArea = GetActiveMonitorWorkArea();
+
+        const double horizontalMargin = 24;
+        const double verticalMargin = 24;
+        const double preferredWidth = 1120;
+        const double preferredHeight = 650;
+
+        double availableWidth = Math.Max(320, workArea.Width - horizontalMargin);
+        double availableHeight = Math.Max(240, workArea.Height - verticalMargin);
+
+        MinWidth = Math.Min(760, availableWidth);
+        MinHeight = Math.Min(480, availableHeight);
+
+        Width = Math.Min(preferredWidth, availableWidth);
+        Height = Math.Min(preferredHeight, availableHeight);
+
+        Left = Math.Max(workArea.Left, workArea.Left + (workArea.Width - Width) / 2.0);
+        Top = Math.Max(workArea.Top, workArea.Top + (workArea.Height - Height) / 2.0);
+    }
+
+    private Rect GetActiveMonitorWorkArea()
+    {
+        try
+        {
+            IntPtr hMonitor = IntPtr.Zero;
+            if (GetCursorPos(out var cursorPt))
+            {
+                hMonitor = MonitorFromPoint(cursorPt, MONITOR_DEFAULTTONEAREST);
+            }
+            if (hMonitor == IntPtr.Zero)
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                }
+            }
+
+            if (hMonitor != IntPtr.Zero)
+            {
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(hMonitor, ref info))
+                {
+                    var source = PresentationSource.FromVisual(this);
+                    if (source?.CompositionTarget != null)
+                    {
+                        Matrix transform = source.CompositionTarget.TransformFromDevice;
+                        Point topLeft = transform.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
+                        Point bottomRight = transform.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
+                        double w = bottomRight.X - topLeft.X;
+                        double h = bottomRight.Y - topLeft.Y;
+                        if (w > 0 && h > 0)
+                        {
+                            return new Rect(topLeft.X, topLeft.Y, w, h);
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to SystemParameters.WorkArea if monitor query fails
+        }
+
+        return SystemParameters.WorkArea;
+    }
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
