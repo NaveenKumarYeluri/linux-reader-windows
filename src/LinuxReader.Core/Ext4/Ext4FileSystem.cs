@@ -295,7 +295,7 @@ public sealed class Ext4FileSystem : IDisposable
         var items = ListDirectory(dirInode);
         foreach (var item in items)
         {
-            string destPath = Path.Combine(destinationWindowsFolder, SanitizeWindowsFileName(item.Name));
+            string destPath = Path.Combine(destinationWindowsFolder, Ext4TransferPlan.SanitizeWindowsName(item.Name));
 
             if (item.IsDirectory)
             {
@@ -308,17 +308,6 @@ public sealed class Ext4FileSystem : IDisposable
                 ExtractFile(item.Inode, destPath);
             }
         }
-    }
-
-    private static string SanitizeWindowsFileName(string name)
-    {
-        char[] invalidChars = Path.GetInvalidFileNameChars();
-        var sb = new StringBuilder(name.Length);
-        foreach (char c in name)
-        {
-            sb.Append(invalidChars.Contains(c) ? '_' : c);
-        }
-        return sb.ToString();
     }
 
     private void EnsureNotDisposed()
