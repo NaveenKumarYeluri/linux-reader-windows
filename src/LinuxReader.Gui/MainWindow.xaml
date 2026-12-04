@@ -9,6 +9,7 @@
         Height="760" Width="1180" MinHeight="540" MinWidth="880"
         WindowStartupLocation="CenterScreen"
         Loaded="Window_Loaded"
+        Closing="Window_Closing"
         AllowDrop="True"
         DragOver="Window_DragOver"
         Drop="Window_Drop"
@@ -109,7 +110,7 @@
                     </Button>
                 </StackPanel>
 
-                <TextBlock Grid.Column="1" Text="💡 Tip: Drag &amp; drop any .img, .iso, or .raw disk file here" 
+                <TextBlock Grid.Column="1" Text="💡 Drag files/folders out to Windows to copy • Drop .img/.iso/.raw here to open" 
                            Foreground="#64748B" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
             </Grid>
         </Border>
@@ -141,7 +142,12 @@
 
                     <TextBlock Grid.Row="2" Text="Directory Navigation" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,6"/>
 
-                    <TreeView x:Name="DirTreeView" Grid.Row="3" SelectedItemChanged="DirTreeView_SelectedItemChanged" BorderThickness="0"/>
+                    <TreeView x:Name="DirTreeView" Grid.Row="3" SelectedItemChanged="DirTreeView_SelectedItemChanged"
+                              PreviewMouseLeftButtonDown="DirTreeView_PreviewMouseLeftButtonDown"
+                              PreviewMouseMove="DirTreeView_PreviewMouseMove"
+                              PreviewMouseLeftButtonUp="DirTreeView_PreviewMouseLeftButtonUp"
+                              LostMouseCapture="DirTreeView_LostMouseCapture"
+                              BorderThickness="0"/>
                 </Grid>
             </Border>
 
@@ -176,8 +182,14 @@
                     </Grid>
 
                     <!-- Files Table with Context Menu -->
-                    <ListView x:Name="LstFiles" Grid.Row="1" SelectionChanged="LstFiles_SelectionChanged" 
-                              MouseDoubleClick="LstFiles_MouseDoubleClick" BorderThickness="0">
+                    <ListView x:Name="LstFiles" Grid.Row="1" SelectionMode="Extended"
+                              SelectionChanged="LstFiles_SelectionChanged" 
+                              MouseDoubleClick="LstFiles_MouseDoubleClick"
+                              PreviewMouseLeftButtonDown="LstFiles_PreviewMouseLeftButtonDown"
+                              PreviewMouseMove="LstFiles_PreviewMouseMove"
+                              PreviewMouseLeftButtonUp="LstFiles_PreviewMouseLeftButtonUp"
+                              LostMouseCapture="LstFiles_LostMouseCapture"
+                              BorderThickness="0">
                         <ListView.ContextMenu>
                             <ContextMenu>
                                 <MenuItem x:Name="CtxOpenDefault" Header="🚀 Open with Windows Default App" Click="CtxOpenDefault_Click"/>

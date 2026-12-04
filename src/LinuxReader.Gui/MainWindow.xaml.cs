@@ -1,28 +1,44 @@
-﻿using System.Diagnostics;
+﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using LinuxReader.Core.Ext4;
 using LinuxReader.Core.IO;
 using LinuxReader.Core.Partitions;
+using LinuxReader.Gui.DragDrop;
 using Microsoft.Win32;
 
 namespace LinuxReader.Gui;
 
 public partial class MainWindow : Window
 {
-    private Stream? _activeDiskStream;
-    private string? _activeDevicePath;
-    private Ext4FileSystem? _activeFileSystem;
+    private DiskStreamLease? _activeDiskLease;
+    private PartitionSession? _activePartitionSession;
+    private Ext4FileSystem? ActiveFileSystem => _activePartitionSession?.FileSystem;
+
     private List<Ext4Item> _currentFolderItems = new();
     private Ext4Item? _selectedItem;
     private string? _cachedTextPreview;
     private string? _cachedHexPreview;
     private BitmapImage? _cachedImagePreview;
+
+    private Point _fileDragStartPoint;
+    private bool _isFileDragCandidate;
+    private ListViewItem? _deferredFileSelectionItem;
+
+    private Point _treeDragStartPoint;
+    private bool _isTreeDragCandidate;
+    private TreeViewItem? _treeDragItem;
+
+    private bool _isInternalDragInProgress;
+    private int _activeAsyncTransfers;
 
     public class SourceItem
     {
@@ -339,36 +355,70 @@ public partial class MainWindow : Window
             var p = item.Partition;
             TxtStatus.Text = $"Mounting partition {p.PartitionIndex} ({p.Name}) in read-only mode...";
 
-            if (_activeDiskStream == null || _activeDevicePath != item.PathOrDevice)
+            var diskLease = EnsureActiveDiskLease(item);
+            SubStream? partStream = null;
+            Ext4FileSystem? fs = null;
+            PartitionSession? newSession = null;
+            try
             {
-                _activeDiskStream?.Dispose();
-                _activeDiskStream = item.IsImage
-                    ? SafeDiskStream.OpenFileImage(item.PathOrDevice)
-                    : SafeDiskStream.OpenPhysicalDrive(item.PathOrDevice);
-                _activeDevicePath = item.PathOrDevice;
+                partStream = new SubStream(diskLease.Stream, p.StartOffset, p.Length, leaveOpen: true);
+                fs = Ext4FileSystem.Open(partStream);
+                newSession = new PartitionSession(diskLease, partStream, fs);
+            }
+            catch
+            {
+                if (newSession != null)
+                {
+                    newSession.Release();
+                }
+                else
+                {
+                    fs?.Dispose();
+                    partStream?.Dispose();
+                }
+                throw;
             }
 
-            var partStream = new SubStream(_activeDiskStream, p.StartOffset, p.Length, leaveOpen: true);
-            _activeFileSystem?.Dispose();
-            _activeFileSystem = Ext4FileSystem.Open(partStream);
+            var previousSession = _activePartitionSession;
+            _activePartitionSession = newSession;
+            previousSession?.Release();
 
             // Populate root directory tree
             PopulateRootTree();
             LoadDirectory("/");
 
-            string volName = string.IsNullOrWhiteSpace(_activeFileSystem.Superblock.VolumeName)
+            string volName = string.IsNullOrWhiteSpace(fs.Superblock.VolumeName)
                 ? "<unnamed>"
-                : _activeFileSystem.Superblock.VolumeName;
-            TxtStatus.Text = $"Mounted Ext4 volume: '{volName}' (Block size: {_activeFileSystem.BlockSize} B). Strict Read-Only.";
+                : fs.Superblock.VolumeName;
+            TxtStatus.Text = $"Mounted Ext4 volume: '{volName}' (Block size: {fs.BlockSize} B). Strict Read-Only.";
         }
         catch (Exception ex)
         {
+            _activePartitionSession?.Release();
+            _activePartitionSession = null;
+            _currentFolderItems.Clear();
             TxtStatus.Text = $"Partition mount notice: {ex.Message}";
             DirTreeView.Items.Clear();
             LstFiles.ItemsSource = null;
+            PanelBreadcrumbs.Children.Clear();
             ClearSelection();
             TxtPreview.Text = $"[Partition {item.Partition.PartitionIndex}: {item.Partition.FileSystemType}]\nThis partition does not contain a supported Ext2/Ext3/Ext4 filesystem.\n\nTip: Select a partition with the 🐧 [Linux Ext4] badge to browse files.";
         }
+    }
+
+    private DiskStreamLease EnsureActiveDiskLease(SourceItem item)
+    {
+        if (_activeDiskLease != null && _activeDiskLease.DevicePath == item.PathOrDevice)
+        {
+            return _activeDiskLease;
+        }
+
+        _activeDiskLease?.Release();
+        Stream rawStream = item.IsImage
+            ? SafeDiskStream.OpenFileImage(item.PathOrDevice)
+            : SafeDiskStream.OpenPhysicalDrive(item.PathOrDevice);
+        _activeDiskLease = new DiskStreamLease(item.PathOrDevice, rawStream);
+        return _activeDiskLease;
     }
 
     private void PopulateRootTree()
@@ -390,7 +440,7 @@ public partial class MainWindow : Window
 
     private void TreeNode_Expanded(object sender, RoutedEventArgs e)
     {
-        if (sender is not TreeViewItem item || _activeFileSystem == null) return;
+        if (sender is not TreeViewItem item || ActiveFileSystem == null) return;
         if (item.Items.Count == 1 && item.Items[0] is TreeViewItem dummy && dummy.Header?.ToString() == "Loading...")
         {
             item.Items.Clear();
@@ -398,7 +448,7 @@ public partial class MainWindow : Window
 
             try
             {
-                var children = _activeFileSystem.ListDirectory(path);
+                var children = ActiveFileSystem.ListDirectory(path);
                 foreach (var child in children.Where(c => c.IsDirectory))
                 {
                     var childNode = new TreeViewItem
@@ -428,6 +478,13 @@ public partial class MainWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
+        if (_isInternalDragInProgress)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
         if (e.Data.GetDataPresent(DataFormats.FileDrop))
         {
             e.Effects = DragDropEffects.Copy;
@@ -441,6 +498,12 @@ public partial class MainWindow : Window
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
+        if (_isInternalDragInProgress)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Data.GetDataPresent(DataFormats.FileDrop))
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0 && File.Exists(files[0]))
@@ -452,12 +515,12 @@ public partial class MainWindow : Window
 
     private void LoadDirectory(string path)
     {
-        if (_activeFileSystem == null) return;
+        if (ActiveFileSystem == null) return;
 
         try
         {
             UpdateBreadcrumbs(path);
-            _currentFolderItems = _activeFileSystem.ListDirectory(path);
+            _currentFolderItems = ActiveFileSystem.ListDirectory(path);
 
             ApplyFilter();
             ClearSelection();
@@ -572,19 +635,358 @@ public partial class MainWindow : Window
 
     private void LstFiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (LstFiles.SelectedItem is DisplayFileItem selected)
+        var selectedItems = LstFiles.SelectedItems.OfType<DisplayFileItem>().Select(d => d.SourceItem).ToList();
+
+        if (selectedItems.Count == 1)
         {
-            _selectedItem = selected.SourceItem;
+            _selectedItem = selectedItems[0];
             UpdateDetailsPane(_selectedItem);
             BtnExport.IsEnabled = true;
             BtnQuickExport.IsEnabled = true;
             BtnOpenWith.IsEnabled = !_selectedItem.IsDirectory;
             BtnCopyPath.IsEnabled = true;
+            UpdateContextMenuState(selectedItems.Count, _selectedItem);
+        }
+        else if (selectedItems.Count > 1)
+        {
+            ShowMultiSelectionPane(selectedItems);
         }
         else
         {
             ClearSelection();
         }
+    }
+
+    private void ShowMultiSelectionPane(IReadOnlyList<Ext4Item> items)
+    {
+        _selectedItem = null;
+        _cachedTextPreview = null;
+        _cachedHexPreview = null;
+        _cachedImagePreview = null;
+
+        int fileCount = items.Count(i => i.IsRegularFile);
+        int dirCount = items.Count(i => i.IsDirectory);
+        ulong totalBytes = 0;
+        foreach (var item in items)
+        {
+            if (item.IsRegularFile) totalBytes += item.Size;
+        }
+
+        TxtDetailName.Text = $"{items.Count} items selected";
+        TxtDetailPath.Text = $"{fileCount} file(s), {dirCount} folder(s)";
+        TxtDetailSize.Text = $"Selected file size: {DeviceManager.FormatBytes((long)totalBytes)}";
+        TxtDetailPerms.Text = string.Empty;
+        TxtDetailInode.Text = string.Empty;
+        TxtPreview.Text = $"[{items.Count} items selected]\n\n• Drag and drop directly onto Windows Explorer or Desktop to copy.\n• Or click 'Export Selected...' to save to a Windows folder.";
+
+        BtnExport.IsEnabled = true;
+        BtnQuickExport.IsEnabled = true;
+        BtnOpenWith.IsEnabled = false;
+        BtnCopyPath.IsEnabled = false;
+
+        RbViewText.IsChecked = true;
+        RbViewMode_Checked(this, new RoutedEventArgs());
+        UpdateContextMenuState(items.Count, null);
+    }
+
+    private void UpdateContextMenuState(int selectionCount, Ext4Item? singleItem)
+    {
+        bool hasSingle = selectionCount == 1 && singleItem != null;
+        CtxOpenDefault.IsEnabled = hasSingle && !singleItem!.IsDirectory;
+        CtxExport.IsEnabled = selectionCount >= 1;
+        CtxCopyPath.IsEnabled = hasSingle;
+        CtxCopyContent.IsEnabled = hasSingle && !singleItem!.IsDirectory;
+        CtxProperties.IsEnabled = hasSingle;
+    }
+
+    private void LstFiles_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _deferredFileSelectionItem = null;
+        _isFileDragCandidate = false;
+
+        if (e.ClickCount != 1 || ActiveFileSystem == null) return;
+
+        var originalSource = e.OriginalSource as DependencyObject;
+        if (FindAncestor<ScrollBar>(originalSource) != null ||
+            FindAncestor<GridViewColumnHeader>(originalSource) != null)
+        {
+            return;
+        }
+
+        var item = FindAncestor<ListViewItem>(originalSource);
+        if (item == null) return;
+
+        _fileDragStartPoint = e.GetPosition(LstFiles);
+        _isFileDragCandidate = true;
+
+        bool hasModifier = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
+        if (item.IsSelected && LstFiles.SelectedItems.Count > 1 && !hasModifier)
+        {
+            _deferredFileSelectionItem = item;
+            e.Handled = true;
+        }
+    }
+
+    private void LstFiles_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || !_isFileDragCandidate || ActiveFileSystem == null)
+        {
+            return;
+        }
+
+        Point current = e.GetPosition(LstFiles);
+        if (!HasExceededDragThreshold(_fileDragStartPoint, current))
+        {
+            return;
+        }
+
+        _isFileDragCandidate = false;
+        _deferredFileSelectionItem = null;
+
+        var selectedItems = LstFiles.SelectedItems
+            .OfType<DisplayFileItem>()
+            .Select(d => d.SourceItem)
+            .ToList();
+
+        if (selectedItems.Count > 0)
+        {
+            e.Handled = true;
+            StartDragToWindows(selectedItems);
+        }
+    }
+
+    private void LstFiles_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_deferredFileSelectionItem != null)
+        {
+            var item = _deferredFileSelectionItem;
+            _deferredFileSelectionItem = null;
+            LstFiles.SelectedItems.Clear();
+            item.IsSelected = true;
+            item.Focus();
+        }
+        _isFileDragCandidate = false;
+    }
+
+    private void LstFiles_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        _isFileDragCandidate = false;
+        _deferredFileSelectionItem = null;
+    }
+
+    private void DirTreeView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _isTreeDragCandidate = false;
+        _treeDragItem = null;
+
+        if (e.ClickCount != 1 || ActiveFileSystem == null) return;
+
+        var originalSource = e.OriginalSource as DependencyObject;
+        if (FindAncestor<ToggleButton>(originalSource) != null ||
+            FindAncestor<ScrollBar>(originalSource) != null)
+        {
+            return;
+        }
+
+        var treeItem = FindAncestor<TreeViewItem>(originalSource);
+        if (treeItem?.Tag is not string) return;
+
+        _treeDragStartPoint = e.GetPosition(DirTreeView);
+        _treeDragItem = treeItem;
+        _isTreeDragCandidate = true;
+    }
+
+    private void DirTreeView_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed ||
+            !_isTreeDragCandidate ||
+            _treeDragItem?.Tag is not string path ||
+            ActiveFileSystem == null)
+        {
+            return;
+        }
+
+        Point current = e.GetPosition(DirTreeView);
+        if (!HasExceededDragThreshold(_treeDragStartPoint, current))
+        {
+            return;
+        }
+
+        _isTreeDragCandidate = false;
+        _treeDragItem = null;
+
+        try
+        {
+            var inode = ActiveFileSystem.ResolvePath(path);
+            if (inode == null || !inode.IsDirectory) return;
+
+            string folderName = path == "/"
+                ? (string.IsNullOrWhiteSpace(ActiveFileSystem.Superblock.VolumeName)
+                    ? "LinuxRoot"
+                    : ActiveFileSystem.Superblock.VolumeName)
+                : Path.GetFileName(path.TrimEnd('/'));
+
+            var folderItem = new Ext4Item
+            {
+                Name = folderName,
+                FullPath = path,
+                InodeNumber = inode.InodeNumber,
+                Inode = inode
+            };
+
+            e.Handled = true;
+            StartDragToWindows(new[] { folderItem });
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"Could not start folder drag: {ex.Message}";
+        }
+    }
+
+    private void DirTreeView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _isTreeDragCandidate = false;
+        _treeDragItem = null;
+    }
+
+    private void DirTreeView_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        _isTreeDragCandidate = false;
+        _treeDragItem = null;
+    }
+
+    private void StartDragToWindows(IReadOnlyList<Ext4Item> items)
+    {
+        if (_activePartitionSession == null || items.Count == 0) return;
+
+        var fs = _activePartitionSession.FileSystem;
+        string rootFallback = string.IsNullOrWhiteSpace(fs.Superblock.VolumeName)
+            ? "LinuxRoot"
+            : fs.Superblock.VolumeName;
+
+        Ext4TransferPlan plan;
+        try
+        {
+            TxtStatus.Text = "Preparing drag-and-drop selection...";
+            plan = Ext4TransferPlan.Build(fs, items, rootFallback);
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"Failed to prepare drag-and-drop: {ex.Message}";
+            return;
+        }
+
+        if (plan.Entries.Count == 0)
+        {
+            TxtStatus.Text = plan.SkippedItems.Count > 0
+                ? $"Cannot copy item: {plan.SkippedItems[0]}"
+                : "Nothing to copy in selected item(s).";
+            return;
+        }
+
+        string summary = DescribeTransferPlan(plan);
+        TxtStatus.Text = $"Dragging {summary} to Windows Explorer...";
+
+        DragDropOutcome outcome;
+        _isInternalDragInProgress = true;
+        try
+        {
+            outcome = VirtualFileDataObject.RunDragDrop(
+                _activePartitionSession,
+                plan.Entries,
+                onAsyncStarted: () =>
+                {
+                    Interlocked.Increment(ref _activeAsyncTransfers);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        TxtStatus.Text = $"Copying {summary} to Windows...";
+                    });
+                },
+                onAsyncCompleted: (hr, _) =>
+                {
+                    Interlocked.Decrement(ref _activeAsyncTransfers);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        TxtStatus.Text = hr >= 0
+                            ? BuildTransferCompletedStatus(plan, summary)
+                            : $"Drag-and-drop copy interrupted (0x{hr:X8}).";
+                    });
+                });
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"Drag-and-drop failed: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            _isInternalDragInProgress = false;
+        }
+
+        if (outcome.StartedAsync)
+        {
+            return;
+        }
+
+        const int DRAGDROP_S_DROP = 0x00040100;
+        if (outcome.HResult == DRAGDROP_S_DROP)
+        {
+            TxtStatus.Text = (outcome.FinalEffect != 0 || outcome.PerformedEffect != 0 || outcome.WasQueriedByTarget)
+                ? BuildTransferCompletedStatus(plan, summary)
+                : "Drag-and-drop finished.";
+        }
+        else if (DeviceManager.IsAdministrator() && !outcome.WasQueriedByTarget)
+        {
+            TxtStatus.Text = "Windows UAC blocks dragging from Administrator windows to standard Explorer. Use 'Export Selected...' or open disk images without Admin rights.";
+        }
+        else
+        {
+            TxtStatus.Text = "Drag-and-drop cancelled.";
+        }
+    }
+
+    private static string DescribeTransferPlan(Ext4TransferPlan plan)
+    {
+        if (plan.Entries.Count == 1)
+        {
+            var only = plan.Entries[0];
+            return only.IsDirectory
+                ? $"folder '{only.FileName}'"
+                : $"'{only.FileName}' ({DeviceManager.FormatBytes((long)only.Size)})";
+        }
+
+        return $"{plan.FileCount} file(s) and {plan.DirectoryCount} folder(s) ({DeviceManager.FormatBytes((long)plan.TotalBytes)})";
+    }
+
+    private static string BuildTransferCompletedStatus(Ext4TransferPlan plan, string summary)
+    {
+        if (plan.SkippedItems.Count > 0)
+        {
+            return $"Copied {summary} to Windows ({plan.SkippedItems.Count} item(s) skipped).";
+        }
+        return $"Copied {summary} to Windows via drag-and-drop.";
+    }
+
+    private static bool HasExceededDragThreshold(Point start, Point current)
+    {
+        return Math.Abs(current.X - start.X) >= SystemParameters.MinimumHorizontalDragDistance ||
+               Math.Abs(current.Y - start.Y) >= SystemParameters.MinimumVerticalDragDistance;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current != null)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return null;
     }
 
     private void LstFiles_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -603,17 +1005,17 @@ public partial class MainWindow : Window
 
     private void OpenWithDefaultApp(Ext4Item item)
     {
-        if (_activeFileSystem == null || item.IsDirectory) return;
+        if (ActiveFileSystem == null || item.IsDirectory) return;
 
         try
         {
             string tempDir = Path.Combine(Path.GetTempPath(), "LinuxReader_Preview");
             Directory.CreateDirectory(tempDir);
-            string safeName = Path.GetFileName(item.Name);
+            string safeName = Ext4TransferPlan.SanitizeWindowsName(Path.GetFileName(item.Name));
             string tempFilePath = Path.Combine(tempDir, safeName);
 
             TxtStatus.Text = $"Extracting '{item.Name}' to open in Windows...";
-            _activeFileSystem.ExtractFile(item.Inode, tempFilePath);
+            ActiveFileSystem.ExtractFile(item.Inode, tempFilePath);
 
             var psi = new ProcessStartInfo
             {
@@ -688,14 +1090,14 @@ public partial class MainWindow : Window
         _cachedHexPreview = null;
         _cachedImagePreview = null;
 
-        if (item.IsRegularFile && item.Size <= 10 * 1024 * 1024 && _activeFileSystem != null)
+        if (item.IsRegularFile && item.Size <= 10 * 1024 * 1024 && ActiveFileSystem != null)
         {
             try
             {
                 // Read up to 256KB for previewing text / hex / image
                 int maxRead = (int)Math.Min(item.Size, 256 * 1024);
                 byte[] buffer = new byte[maxRead];
-                using (var stream = _activeFileSystem.OpenFile(item.Inode))
+                using (var stream = ActiveFileSystem.OpenFile(item.Inode))
                 {
                     int totalRead = 0;
                     while (totalRead < maxRead)
@@ -822,6 +1224,7 @@ public partial class MainWindow : Window
 
         RbViewText.IsChecked = true;
         RbViewMode_Checked(this, new RoutedEventArgs());
+        UpdateContextMenuState(0, null);
     }
 
     private void BtnOpenWith_Click(object sender, RoutedEventArgs e)
@@ -893,52 +1296,53 @@ public partial class MainWindow : Window
 
     private void BtnExport_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedItem == null || _activeFileSystem == null) return;
+        if (ActiveFileSystem == null) return;
 
-        if (_selectedItem.IsDirectory)
+        var selectedItems = LstFiles.SelectedItems
+            .OfType<DisplayFileItem>()
+            .Select(d => d.SourceItem)
+            .ToList();
+
+        if (selectedItems.Count == 0 && _selectedItem != null)
         {
-            // Folder export
-            var folderDialog = new OpenFolderDialog
-            {
-                Title = $"Select Windows destination folder for '{_selectedItem.Name}'"
-            };
-
-            if (folderDialog.ShowDialog() == true)
-            {
-                string destination = Path.Combine(folderDialog.FolderName, _selectedItem.Name);
-                TxtStatus.Text = $"Extracting directory '{_selectedItem.Name}'...";
-
-                try
-                {
-                    var progress = new Progress<string>(msg => TxtStatus.Text = msg);
-                    _activeFileSystem.ExtractDirectory(_selectedItem.Inode, destination, progress);
-                    MessageBox.Show($"Successfully extracted folder to:\n{destination}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-                    TxtStatus.Text = "Extraction finished successfully.";
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Export error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                    TxtStatus.Text = $"Extraction failed: {ex.Message}";
-                }
-            }
+            selectedItems.Add(_selectedItem);
         }
-        else
+
+        if (selectedItems.Count == 0) return;
+
+        if (selectedItems.Count == 1 && !selectedItems[0].IsDirectory)
         {
+            var single = selectedItems[0];
+            var singlePlan = Ext4TransferPlan.Build(ActiveFileSystem, new[] { single }, maxRelativePathLength: int.MaxValue);
+            if (singlePlan.Entries.Count == 0)
+            {
+                string reason = singlePlan.SkippedItems.Count > 0 ? singlePlan.SkippedItems[0] : "Unsupported item type";
+                MessageBox.Show($"Cannot export '{single.Name}': {reason}", "Export Notice", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var targetEntry = singlePlan.Entries[0];
+            if (targetEntry.IsDirectory)
+            {
+                ExportItemsToFolder(selectedItems, $"Select Windows destination folder for '{single.Name}'");
+                return;
+            }
+
             // Single file export
             var saveDialog = new SaveFileDialog
             {
-                Title = $"Save '{_selectedItem.Name}' to Windows",
-                FileName = _selectedItem.Name
+                Title = $"Save '{single.Name}' to Windows",
+                FileName = targetEntry.FileName
             };
 
             if (saveDialog.ShowDialog() == true)
             {
                 try
                 {
-                    TxtStatus.Text = $"Saving {_selectedItem.Name}...";
-                    _activeFileSystem.ExtractFile(_selectedItem.Inode, saveDialog.FileName);
+                    TxtStatus.Text = $"Saving {single.Name}...";
+                    ActiveFileSystem.ExtractFile(targetEntry.SourceItem.Inode, saveDialog.FileName);
                     MessageBox.Show($"File saved successfully:\n{saveDialog.FileName}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-                    TxtStatus.Text = $"Saved {_selectedItem.Name}.";
+                    TxtStatus.Text = $"Saved {single.Name}.";
                 }
                 catch (Exception ex)
                 {
@@ -946,18 +1350,97 @@ public partial class MainWindow : Window
                     TxtStatus.Text = $"Export error: {ex.Message}";
                 }
             }
+            return;
+        }
+
+        string title = selectedItems.Count == 1
+            ? $"Select Windows destination folder for '{selectedItems[0].Name}'"
+            : $"Select Windows destination folder for {selectedItems.Count} selected items";
+        ExportItemsToFolder(selectedItems, title);
+    }
+
+    private void ExportItemsToFolder(IReadOnlyList<Ext4Item> items, string dialogTitle)
+    {
+        if (ActiveFileSystem == null) return;
+
+        var folderDialog = new OpenFolderDialog
+        {
+            Title = dialogTitle
+        };
+
+        if (folderDialog.ShowDialog() != true) return;
+
+        try
+        {
+            var plan = Ext4TransferPlan.Build(ActiveFileSystem, items, maxRelativePathLength: int.MaxValue);
+            if (plan.Entries.Count == 0)
+            {
+                MessageBox.Show("No extractable files or directories were found in the selection.", "Export Notice", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            foreach (var entry in plan.Entries)
+            {
+                string destPath = Path.Combine(folderDialog.FolderName, entry.RelativePath);
+                if (entry.IsDirectory)
+                {
+                    TxtStatus.Text = $"Creating directory {entry.FileName}...";
+                    Directory.CreateDirectory(destPath);
+                }
+                else
+                {
+                    TxtStatus.Text = $"Extracting {entry.FileName} ({DeviceManager.FormatBytes((long)entry.Size)})...";
+                    ActiveFileSystem.ExtractFile(entry.SourceItem.Inode, destPath);
+                }
+            }
+
+            string resultLocation = items.Count == 1
+                ? Path.Combine(folderDialog.FolderName, plan.Entries[0].RelativePath)
+                : folderDialog.FolderName;
+
+            string skippedNote = plan.SkippedItems.Count > 0
+                ? $"\n\nSkipped {plan.SkippedItems.Count} unsupported/special item(s)."
+                : string.Empty;
+
+            MessageBox.Show($"Successfully extracted {DescribeTransferPlan(plan)} to:\n{resultLocation}{skippedNote}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            TxtStatus.Text = plan.SkippedItems.Count > 0
+                ? $"Extraction finished ({plan.SkippedItems.Count} item(s) skipped)."
+                : "Extraction finished successfully.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Export error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            TxtStatus.Text = $"Extraction failed: {ex.Message}";
         }
     }
 
     private void CleanUpResources()
     {
-        _activeFileSystem?.Dispose();
-        _activeFileSystem = null;
-        _activeDiskStream?.Dispose();
-        _activeDiskStream = null;
-        _activeDevicePath = null;
+        _activePartitionSession?.Release();
+        _activePartitionSession = null;
+        _activeDiskLease?.Release();
+        _activeDiskLease = null;
         _currentFolderItems.Clear();
         ClearSelection();
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (Volatile.Read(ref _activeAsyncTransfers) > 0)
+        {
+            var result = MessageBox.Show(
+                this,
+                "A drag-and-drop file copy to Windows is still in progress.\n\nClosing Linux Reader now will interrupt the transfer. Close anyway?",
+                "Transfer In Progress",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+
+            if (result != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+            }
+        }
     }
 
     protected override void OnClosed(EventArgs e)

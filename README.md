@@ -53,7 +53,8 @@ Many traditional Linux drivers for Windows (such as old kernel-mode Ext2Fsd driv
   - File table with size, permissions (`drwxr-xr-x`), and timestamps.
   - Built-in text and code preview pane (first 64KB preview).
   - Search filter bar.
-  - One-click file and folder extraction.
+  - Drag-and-drop files and folders directly from Linux to Windows Explorer or Desktop (with multi-select support and zero-temp virtual streaming).
+  - One-click single or multi-item file and folder extraction.
 - **Scriptable CLI**:
   - Headless inspection, directory listing (`ls`), file viewing (`cat`), and automated extraction (`extract`).
   - Built-in `create-sample` tool to generate test GPT/Ext4 disk images on Windows without needing Linux or root rights.
