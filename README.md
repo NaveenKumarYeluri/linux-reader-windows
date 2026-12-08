@@ -38,8 +38,8 @@ Many traditional Linux drivers for Windows (such as old kernel-mode Ext2Fsd driv
   - Master Boot Record (**MBR**) with Linux type `0x83` detection.
   - Raw filesystem images (without partition tables).
 - **Ext2 / Ext3 / Ext4 Filesystem Parser**:
-  - Full Ext4 Extents Tree parsing (`ext4_extent_header`, `ext4_extent_idx`, `ext4_extent`).
-  - Legacy Ext2/3 direct and indirect block pointer parsing.
+  - Full Ext4 Extents Tree parsing (`ext4_extent_header`, `ext4_extent_idx`, `ext4_extent`) with binary search lookup.
+  - Legacy Ext2/3 direct, single, double, and triple indirect block pointer parsing.
   - Flexible Block Group (`flex_bg`) and 64-bit block numbers (`INCOMPAT_64BIT`).
   - Linear Directory parsing (`ext4_dir_entry_2`).
   - Fast symlinks (embedded in inode) and standard symlinks.
@@ -47,14 +47,13 @@ Many traditional Linux drivers for Windows (such as old kernel-mode Ext2Fsd driv
   - Dual-boot physical hard disks (`\\.\PhysicalDrive0`, `\\.\PhysicalDrive1`).
   - Raw disk images: `.img`, `.raw`, `.iso`, `.ext4`, `.vhd`, `.bin`.
 - **Modern Desktop GUI (WPF)**:
-  - Custom application icon and clean modern layout.
+  - Custom application icon, DPI-aware persistent window layout (`Ctrl+0` / `↺ Reset Size`), and clickable status-bar version badge with About & GitHub Release update checker.
   - Visual partition selector with Linux badges and volume labels.
-  - Tree-view directory navigation with lazy-loading.
-  - File table with size, permissions (`drwxr-xr-x`), and timestamps.
-  - Built-in text and code preview pane (first 64KB preview).
-  - Search filter bar.
-  - Drag-and-drop files and folders directly from Linux to Windows Explorer or Desktop (with multi-select support and zero-temp virtual streaming).
-  - One-click single or multi-item file and folder extraction.
+  - Tree-view directory navigation with lazy-loading, breadcrumb bar, and `Ctrl+L` editable Linux path bar.
+  - Sortable file table (`Name`, `Size`, `Permissions`, `Modified`, `Type`) with debounced current-folder and recursive subfolder search.
+  - Built-in text, hex, and image preview pane.
+  - Drag-and-drop files and folders directly from Linux to Windows Explorer or Desktop (with multi-select support and zero-temp virtual streaming), plus `Ctrl+C` clipboard copy that works even in Administrator mode.
+  - Cancellable asynchronous single/multi-item extraction with progress bar and automatic partial-file cleanup.
 - **Scriptable CLI**:
   - Headless inspection, directory listing (`ls`), file viewing (`cat`), and automated extraction (`extract`).
   - Built-in `create-sample` tool to generate test GPT/Ext4 disk images on Windows without needing Linux or root rights.
