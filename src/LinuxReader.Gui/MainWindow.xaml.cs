@@ -1,13 +1,11 @@
 ﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
@@ -64,123 +62,84 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        UpdateVersionInfoUI();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        FitWindowToMonitorWorkArea();
+        var savedState = WindowStateManager.LoadState();
+        WindowStateManager.ApplyInitialBounds(this, savedState, ApplyPaneWidths);
     }
 
-    private void FitWindowToMonitorWorkArea()
+    private void ApplyPaneWidths(double leftWidth, double rightWidth)
     {
-        Rect workArea = GetActiveMonitorWorkArea();
-
-        const double horizontalMargin = 24;
-        const double verticalMargin = 24;
-        const double preferredWidth = 1120;
-        const double preferredHeight = 650;
-
-        double availableWidth = Math.Max(320, workArea.Width - horizontalMargin);
-        double availableHeight = Math.Max(240, workArea.Height - verticalMargin);
-
-        MinWidth = Math.Min(760, availableWidth);
-        MinHeight = Math.Min(480, availableHeight);
-
-        Width = Math.Min(preferredWidth, availableWidth);
-        Height = Math.Min(preferredHeight, availableHeight);
-
-        Left = Math.Max(workArea.Left, workArea.Left + (workArea.Width - Width) / 2.0);
-        Top = Math.Max(workArea.Top, workArea.Top + (workArea.Height - Height) / 2.0);
+        ColLeftPane.Width = new GridLength(leftWidth, GridUnitType.Pixel);
+        ColRightPane.Width = new GridLength(rightWidth, GridUnitType.Pixel);
     }
 
-    private Rect GetActiveMonitorWorkArea()
+    private void UpdateVersionInfoUI()
     {
-        try
+        string version = WindowStateManager.GetAppVersionDisplay();
+        Title = $"Linux File Reader for Windows {version} (Strict Read-Only)";
+        TxtHeaderSubtitle.Text = $"{version} • Safe, Direct, Non-Destructive Ext2/Ext3/Ext4 Access";
+        BtnVersionInfo.Content = $"ℹ️ {version}";
+    }
+
+    private void BtnResetWindow_Click(object sender, RoutedEventArgs e)
+    {
+        ResetWindowLayout();
+    }
+
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
+            (e.Key == Key.D0 || e.Key == Key.NumPad0))
         {
-            IntPtr hMonitor = IntPtr.Zero;
-            if (GetCursorPos(out var cursorPt))
-            {
-                hMonitor = MonitorFromPoint(cursorPt, MONITOR_DEFAULTTONEAREST);
-            }
-            if (hMonitor == IntPtr.Zero)
-            {
-                var hwnd = new WindowInteropHelper(this).Handle;
-                if (hwnd != IntPtr.Zero)
-                {
-                    hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                }
-            }
-
-            if (hMonitor != IntPtr.Zero)
-            {
-                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-                if (GetMonitorInfo(hMonitor, ref info))
-                {
-                    var source = PresentationSource.FromVisual(this);
-                    if (source?.CompositionTarget != null)
-                    {
-                        Matrix transform = source.CompositionTarget.TransformFromDevice;
-                        Point topLeft = transform.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
-                        Point bottomRight = transform.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
-                        double w = bottomRight.X - topLeft.X;
-                        double h = bottomRight.Y - topLeft.Y;
-                        if (w > 0 && h > 0)
-                        {
-                            return new Rect(topLeft.X, topLeft.Y, w, h);
-                        }
-                    }
-                }
-            }
+            ResetWindowLayout();
+            e.Handled = true;
         }
-        catch
-        {
-            // Fall back to SystemParameters.WorkArea if monitor query fails
-        }
-
-        return SystemParameters.WorkArea;
     }
 
-    private const uint MONITOR_DEFAULTTONEAREST = 2;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
+    private void ResetWindowLayout()
     {
-        public int X;
-        public int Y;
+        WindowStateManager.ResetToDefaultBounds(this, ApplyPaneWidths);
+        TxtStatus.Text = $"Window size and layout reset to default ({Math.Round(Width)}×{Math.Round(Height)}).";
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT
+    private void BtnVersionInfo_Click(object sender, RoutedEventArgs e)
     {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
+        string version = WindowStateManager.GetAppVersionDisplay();
+        string exePath = Environment.ProcessPath ?? Environment.GetCommandLineArgs()[0];
+        string localAppDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "Linux File Reader");
+        string programFilesDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        bool isInstalled = exePath.StartsWith(localAppDir, StringComparison.OrdinalIgnoreCase) ||
+                           exePath.StartsWith(programFilesDir, StringComparison.OrdinalIgnoreCase);
+        string runMode = isInstalled ? "Installed" : "Portable Single-File";
+        string privileges = DeviceManager.IsAdministrator() ? "Administrator" : "Standard User";
+
+        var info = new StringBuilder();
+        info.AppendLine($"Linux File Reader for Windows ({version})");
+        info.AppendLine();
+        info.AppendLine($"Distribution Mode: {runMode}");
+        info.AppendLine($"Privilege Level: {privileges}");
+        info.AppendLine($"Runtime: .NET {Environment.Version} ({RuntimeInformationDescription()})");
+        info.AppendLine($"Window Size: {Math.Round(ActualWidth)} × {Math.Round(ActualHeight)} px");
+        info.AppendLine($"Executable: {exePath}");
+        info.AppendLine();
+        info.AppendLine("Tip: Resize or move the window anytime—your layout is saved automatically. Press Ctrl+0 or click '↺ Reset Size' to restore defaults.");
+
+        MessageBox.Show(this, info.ToString(), $"About Linux File Reader {version}", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MONITORINFO
+    private static string RuntimeInformationDescription()
     {
-        public int cbSize;
-        public RECT rcMonitor;
-        public RECT rcWork;
-        public uint dwFlags;
+        return System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString();
     }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out POINT lpPoint);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
@@ -1557,8 +1516,11 @@ public partial class MainWindow : Window
             if (result != MessageBoxResult.Yes)
             {
                 e.Cancel = true;
+                return;
             }
         }
+
+        WindowStateManager.SaveState(this, ColLeftPane.ActualWidth, ColRightPane.ActualWidth);
     }
 
     protected override void OnClosed(EventArgs e)

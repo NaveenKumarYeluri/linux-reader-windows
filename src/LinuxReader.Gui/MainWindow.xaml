@@ -6,12 +6,13 @@
         mc:Ignorable="d"
         Title="Linux File Reader for Windows (Strict Read-Only)" 
         Icon="Assets/app.ico"
-        Height="650" Width="1120" MinHeight="480" MinWidth="760"
+        Height="605" Width="1066" MinHeight="480" MinWidth="760"
         WindowStartupLocation="Manual"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         Loaded="Window_Loaded"
         Closing="Window_Closing"
+        KeyDown="Window_KeyDown"
         AllowDrop="True"
         DragOver="Window_DragOver"
         Drop="Window_Drop"
@@ -39,7 +40,7 @@
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="Linux File Reader for Windows" FontSize="16" FontWeight="SemiBold" Foreground="White"/>
-                        <TextBlock Text="Safe, Direct, Non-Destructive Ext2/Ext3/Ext4 Access" FontSize="11" Foreground="#94A3B8"/>
+                        <TextBlock x:Name="TxtHeaderSubtitle" Text="Safe, Direct, Non-Destructive Ext2/Ext3/Ext4 Access" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -122,11 +123,11 @@
         <!-- 3. Main Workspace Splitter -->
         <Grid Grid.Row="2" Margin="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260" MinWidth="180"/>
+                <ColumnDefinition x:Name="ColLeftPane" Width="260" MinWidth="180"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="*" MinWidth="300"/>
                 <ColumnDefinition Width="4"/>
-                <ColumnDefinition Width="310" MinWidth="230"/>
+                <ColumnDefinition x:Name="ColRightPane" Width="310" MinWidth="230"/>
             </Grid.ColumnDefinitions>
 
             <!-- Left Panel: Disks, Partitions & Folder Navigation -->
@@ -311,7 +312,17 @@
         <!-- 4. Bottom Status Bar -->
         <StatusBar Grid.Row="3" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="8,4">
             <StatusBarItem DockPanel.Dock="Right" HorizontalAlignment="Right">
-                <TextBlock Text="Immutable Read Access Active" Foreground="#059669" FontWeight="Medium" Margin="10,0,10,0"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Immutable Read Access Active" Foreground="#059669" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0,10,0"/>
+                    <Button x:Name="BtnResetWindow" Content="↺ Reset Size" Click="BtnResetWindow_Click"
+                            Padding="6,2" Background="#F1F5F9" Foreground="#475569" BorderBrush="#CBD5E1" BorderThickness="1"
+                            FontSize="11" Cursor="Hand" Margin="0,0,6,0"
+                            ToolTip="Reset window size, position, and pane layout to default (Ctrl+0)"/>
+                    <Button x:Name="BtnVersionInfo" Content="v1.3.1" Click="BtnVersionInfo_Click"
+                            Padding="8,2" Background="#EFF6FF" Foreground="#1D4ED8" BorderBrush="#BFDBFE" BorderThickness="1"
+                            FontSize="11" FontWeight="SemiBold" Cursor="Hand" Margin="0,0,4,0"
+                            ToolTip="View application version and build details"/>
+                </StackPanel>
             </StatusBarItem>
             <StatusBarItem>
                 <TextBlock x:Name="TxtStatus" Text="Ready. Open an image or scan physical drives to begin." Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
