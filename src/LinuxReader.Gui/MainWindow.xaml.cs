@@ -24,6 +24,8 @@ public partial class MainWindow : Window
     private Ext4FileSystem? ActiveFileSystem => _activePartitionSession?.FileSystem;
 
     private List<Ext4Item> _currentFolderItems = new();
+    private string _currentDirectoryPath = "/";
+    private CancellationTokenSource? _searchCts;
     private Ext4Item? _selectedItem;
     private string? _cachedTextPreview;
     private string? _cachedHexPreview;
@@ -56,6 +58,7 @@ public partial class MainWindow : Window
         public string Permissions { get; init; } = string.Empty;
         public string ModifiedFormatted { get; init; } = string.Empty;
         public string FileTypeName { get; init; } = string.Empty;
+        public string FullPath { get; init; } = string.Empty;
         public Ext4Item SourceItem { get; init; } = null!;
     }
 
@@ -596,10 +599,12 @@ public partial class MainWindow : Window
 
         try
         {
-            UpdateBreadcrumbs(path);
-            _currentFolderItems = ActiveFileSystem.ListDirectory(path);
+            CancelPendingSearch();
+            _currentDirectoryPath = string.IsNullOrWhiteSpace(path) ? "/" : path;
+            UpdateBreadcrumbs(_currentDirectoryPath);
+            _currentFolderItems = ActiveFileSystem.ListDirectory(_currentDirectoryPath);
 
-            ApplyFilter();
+            RefreshFileListing();
             ClearSelection();
         }
         catch (Exception ex)
@@ -685,20 +690,29 @@ public partial class MainWindow : Window
         };
     }
 
-    private void ApplyFilter()
+    private void ApplyFilter(IReadOnlyList<Ext4Item>? overrideItems = null)
     {
-        string query = TxtSearch.Text.Trim();
-        var filtered = string.IsNullOrEmpty(query)
-            ? _currentFolderItems
-            : _currentFolderItems.Where(i => i.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+        IEnumerable<Ext4Item> source;
+        if (overrideItems != null)
+        {
+            source = overrideItems;
+        }
+        else
+        {
+            string query = TxtSearch.Text.Trim();
+            source = string.IsNullOrEmpty(query)
+                ? _currentFolderItems
+                : _currentFolderItems.Where(i => i.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
 
-        var displayItems = filtered.Select(i => new DisplayFileItem
+        var displayItems = source.Select(i => new DisplayFileItem
         {
             Name = GetFileIcon(i) + i.Name,
             FormattedSize = i.FormattedSize,
             Permissions = i.Permissions,
             ModifiedFormatted = i.ModifiedTime.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
             FileTypeName = i.FileTypeName,
+            FullPath = i.FullPath,
             SourceItem = i
         }).ToList();
 
@@ -707,7 +721,70 @@ public partial class MainWindow : Window
 
     private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        ApplyFilter();
+        RefreshFileListing();
+    }
+
+    private void ChkSearchSubfolders_Changed(object sender, RoutedEventArgs e)
+    {
+        RefreshFileListing();
+    }
+
+    private void CancelPendingSearch()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+    }
+
+    private async void RefreshFileListing()
+    {
+        CancelPendingSearch();
+
+        string query = TxtSearch.Text.Trim();
+        bool recursive = ChkSearchSubfolders.IsChecked == true;
+
+        if (!recursive || string.IsNullOrEmpty(query) || _activePartitionSession == null)
+        {
+            ApplyFilter();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        CancellationToken token = cts.Token;
+        var session = _activePartitionSession;
+        string searchBase = _currentDirectoryPath;
+
+        try
+        {
+            await Task.Delay(200, token);
+            TxtStatus.Text = $"Searching '{query}' in subfolders under {searchBase}...";
+
+            const int maxSearchResults = 2000;
+            List<Ext4Item> matches = await Task.Run(() =>
+            {
+                using var lease = session.AcquireLease();
+                return session.FileSystem.Search(searchBase, query, recursive: true, maxSearchResults, token);
+            }, token);
+
+            if (token.IsCancellationRequested || session != _activePartitionSession)
+            {
+                return;
+            }
+
+            ApplyFilter(matches);
+            TxtStatus.Text = matches.Count >= maxSearchResults
+                ? $"Showing first {maxSearchResults:N0} matches for '{query}' under {searchBase}."
+                : $"Found {matches.Count:N0} match(es) for '{query}' under {searchBase}.";
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer search query or directory change
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"Search failed: {ex.Message}";
+        }
     }
 
     private void LstFiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1493,11 +1570,13 @@ public partial class MainWindow : Window
 
     private void CleanUpResources()
     {
+        CancelPendingSearch();
         _activePartitionSession?.Release();
         _activePartitionSession = null;
         _activeDiskLease?.Release();
         _activeDiskLease = null;
         _currentFolderItems.Clear();
+        _currentDirectoryPath = "/";
         ClearSelection();
     }
 

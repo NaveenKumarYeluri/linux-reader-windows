@@ -171,6 +171,78 @@ public sealed class Ext4FileSystem : IDisposable
         return ListDirectory(inode, path);
     }
 
+    public List<Ext4Item> Search(
+        string basePath,
+        string query,
+        bool recursive,
+        int maxResults = 2000,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureNotDisposed();
+        if (maxResults <= 0) return new List<Ext4Item>();
+
+        var startInode = ResolvePath(basePath);
+        if (startInode == null || !startInode.IsDirectory)
+        {
+            throw new DirectoryNotFoundException($"Directory not found: {basePath}");
+        }
+
+        string normalizedStart = string.IsNullOrWhiteSpace(basePath) ? "/" : basePath;
+        string trimmedQuery = query?.Trim() ?? string.Empty;
+
+        if (!recursive)
+        {
+            var items = ListDirectory(startInode, normalizedStart);
+            return string.IsNullOrEmpty(trimmedQuery)
+                ? items.Take(maxResults).ToList()
+                : items.Where(i => i.Name.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase)).Take(maxResults).ToList();
+        }
+
+        var results = new List<Ext4Item>();
+        var queue = new Queue<(Ext4Inode Inode, string Path)>();
+        var visited = new HashSet<uint>();
+
+        if (visited.Add(startInode.InodeNumber))
+        {
+            queue.Enqueue((startInode, normalizedStart));
+        }
+
+        while (queue.Count > 0 && results.Count < maxResults)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (dirInode, dirPath) = queue.Dequeue();
+
+            List<Ext4Item> children;
+            try
+            {
+                children = ListDirectory(dirInode, dirPath);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var child in children)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (string.IsNullOrEmpty(trimmedQuery) ||
+                    child.Name.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase))
+                {
+                    results.Add(child);
+                    if (results.Count >= maxResults) break;
+                }
+
+                if (child.IsDirectory && visited.Add(child.InodeNumber))
+                {
+                    queue.Enqueue((child.Inode, child.FullPath));
+                }
+            }
+        }
+
+        return results;
+    }
+
     public Ext4Inode? ResolvePath(string path)
     {
         EnsureNotDisposed();

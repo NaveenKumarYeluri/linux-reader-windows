@@ -170,7 +170,8 @@
                     <Grid Grid.Row="0" Margin="0,0,0,10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="180"/>
+                            <ColumnDefinition Width="170"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- Clickable Interactive Breadcrumbs -->
@@ -183,7 +184,12 @@
                         </Border>
 
                         <TextBox x:Name="TxtSearch" Grid.Column="1" TextChanged="TxtSearch_TextChanged" 
-                                 Padding="6,4" ToolTip="Filter files in current folder..."/>
+                                 Padding="6,4" ToolTip="Filter files in current folder (or search subfolders when checked)"/>
+
+                        <CheckBox x:Name="ChkSearchSubfolders" Grid.Column="2" Content="Subfolders"
+                                  Checked="ChkSearchSubfolders_Changed" Unchecked="ChkSearchSubfolders_Changed"
+                                  VerticalAlignment="Center" Margin="8,0,0,0" FontSize="11" Foreground="#475569"
+                                  Cursor="Hand" ToolTip="Search recursively across all subfolders under the current folder"/>
                     </Grid>
 
                     <!-- Files Table with Context Menu -->
@@ -195,6 +201,11 @@
                               PreviewMouseLeftButtonUp="LstFiles_PreviewMouseLeftButtonUp"
                               LostMouseCapture="LstFiles_LostMouseCapture"
                               BorderThickness="0">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="ToolTip" Value="{Binding FullPath}"/>
+                            </Style>
+                        </ListView.ItemContainerStyle>
                         <ListView.ContextMenu>
                             <ContextMenu>
                                 <MenuItem x:Name="CtxOpenDefault" Header="🚀 Open with Windows Default App" Click="CtxOpenDefault_Click"/>

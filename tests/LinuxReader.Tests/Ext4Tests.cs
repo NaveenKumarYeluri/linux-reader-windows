@@ -278,4 +278,40 @@ public class Ext4Tests
         Assert.Equal(6, fileStream.Read(buf, 0, 6));
         Assert.Equal("TRIPLE", Encoding.ASCII.GetString(buf));
     }
+
+    [Fact]
+    public void Search_FindsMatchesRecursively_WithMaxResultsAndCancellation()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"linux-search-test-{Guid.NewGuid():N}.img");
+        try
+        {
+            LinuxReader.Core.SampleImageGenerator.GenerateSampleDiskImage(tempPath);
+            using var diskStream = LinuxReader.Core.IO.SafeDiskStream.OpenFileImage(tempPath);
+            var linuxPart = LinuxReader.Core.Partitions.PartitionScanner.Scan(diskStream).First(p => p.IsLinux);
+            using var partStream = new LinuxReader.Core.IO.SubStream(diskStream, linuxPart.StartOffset, linuxPart.Length, leaveOpen: true);
+            using var fs = Ext4FileSystem.Open(partStream);
+
+            // Non-recursive search at "/" should not find /etc/config.json
+            var flat = fs.Search("/", "config", recursive: false);
+            Assert.Empty(flat);
+
+            // Recursive search at "/" finds /etc/config.json
+            var deep = fs.Search("/", "CONFIG", recursive: true);
+            Assert.Single(deep);
+            Assert.Equal("/etc/config.json", deep[0].FullPath);
+
+            // MaxResults cap works
+            var capped = fs.Search("/", "", recursive: true, maxResults: 2);
+            Assert.Equal(2, capped.Count);
+
+            // Cancellation throws OperationCanceledException
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() => fs.Search("/", "config", recursive: true, cancellationToken: cts.Token));
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
 }
