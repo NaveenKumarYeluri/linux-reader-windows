@@ -350,6 +350,12 @@
         <StatusBar Grid.Row="3" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="8,4">
             <StatusBarItem DockPanel.Dock="Right" HorizontalAlignment="Right">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ProgressBar x:Name="PbExport" Width="120" Height="12" Minimum="0" Maximum="100"
+                                 Visibility="Collapsed" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                    <Button x:Name="BtnCancelExport" Content="✖ Cancel" Click="BtnCancelExport_Click"
+                            Padding="6,2" Background="#FEE2E2" Foreground="#B91C1C" BorderBrush="#FCA5A5" BorderThickness="1"
+                            FontSize="11" Cursor="Hand" Visibility="Collapsed" Margin="0,0,8,0"
+                            ToolTip="Cancel active extraction"/>
                     <TextBlock Text="Immutable Read Access Active" Foreground="#059669" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0,10,0"/>
                     <Button x:Name="BtnResetWindow" Content="↺ Reset Size" Click="BtnResetWindow_Click"
                             Padding="6,2" Background="#F1F5F9" Foreground="#475569" BorderBrush="#CBD5E1" BorderThickness="1"

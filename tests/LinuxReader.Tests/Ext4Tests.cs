@@ -380,4 +380,50 @@ public class Ext4Tests
         Assert.Equal("/etc/nginx", Ext4ItemSorter.NormalizeLinuxPath(@" \etc\./nginx\sub\..\ "));
         Assert.Equal("/var/log", Ext4ItemSorter.NormalizeLinuxPath("var/log/"));
     }
+
+    [Fact]
+    public void ExtractTransferPlan_ExtractsFilesAndCleansPartialFileOnCancel()
+    {
+        string tempImg = Path.Combine(Path.GetTempPath(), $"linux-extract-plan-{Guid.NewGuid():N}.img");
+        string tempOutDir = Path.Combine(Path.GetTempPath(), $"linux-extract-out-{Guid.NewGuid():N}");
+        try
+        {
+            LinuxReader.Core.SampleImageGenerator.GenerateSampleDiskImage(tempImg);
+            using var diskStream = LinuxReader.Core.IO.SafeDiskStream.OpenFileImage(tempImg);
+            var linuxPart = LinuxReader.Core.Partitions.PartitionScanner.Scan(diskStream).First(p => p.IsLinux);
+            using var partStream = new LinuxReader.Core.IO.SubStream(diskStream, linuxPart.StartOffset, linuxPart.Length, leaveOpen: true);
+            using var fs = Ext4FileSystem.Open(partStream);
+
+            var rootItems = fs.ListDirectory("/");
+            var plan = Ext4TransferPlan.Build(fs, rootItems);
+
+            var reported = new List<Ext4TransferProgress>();
+            var directProgress = new InlineProgress<Ext4TransferProgress>(p => reported.Add(p));
+
+            fs.ExtractTransferPlan(plan, tempOutDir, directProgress);
+
+            Assert.True(File.Exists(Path.Combine(tempOutDir, "welcome.txt")));
+            Assert.True(File.Exists(Path.Combine(tempOutDir, "etc", "config.json")));
+            Assert.NotEmpty(reported);
+            Assert.Equal(plan.TotalBytes, reported[^1].CopiedBytes);
+
+            // Verify cancellation throws and cleans up partial target file
+            string cancelledTarget = Path.Combine(tempOutDir, "cancelled.txt");
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var welcome = rootItems.Single(i => i.Name == "welcome.txt");
+            Assert.Throws<OperationCanceledException>(() => fs.ExtractFile(welcome.Inode, cancelledTarget, cancellationToken: cts.Token));
+            Assert.False(File.Exists(cancelledTarget));
+        }
+        finally
+        {
+            if (File.Exists(tempImg)) File.Delete(tempImg);
+            if (Directory.Exists(tempOutDir)) Directory.Delete(tempOutDir, recursive: true);
+        }
+    }
+
+    private sealed class InlineProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
 }

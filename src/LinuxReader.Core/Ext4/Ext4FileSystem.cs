@@ -322,6 +322,13 @@ public sealed class Ext4FileSystem : IDisposable
     /// Preserves original modification timestamps. Strictly read-only on the source.
     /// </summary>
     public void ExtractFile(Ext4Inode fileInode, string destinationWindowsPath)
+        => ExtractFile(fileInode, destinationWindowsPath, bytesCopiedProgress: null, CancellationToken.None);
+
+    public void ExtractFile(
+        Ext4Inode fileInode,
+        string destinationWindowsPath,
+        IProgress<long>? bytesCopiedProgress = null,
+        CancellationToken cancellationToken = default)
     {
         EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(fileInode);
@@ -333,10 +340,34 @@ public sealed class Ext4FileSystem : IDisposable
             Directory.CreateDirectory(dir);
         }
 
-        using (var sourceStream = OpenFile(fileInode))
-        using (var destStream = new FileStream(destinationWindowsPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        try
         {
-            sourceStream.CopyTo(destStream);
+            using (var sourceStream = OpenFile(fileInode))
+            using (var destStream = new FileStream(destinationWindowsPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                byte[] buffer = new byte[64 * 1024];
+                long totalCopied = 0;
+                int read;
+                while ((read = sourceStream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    destStream.Write(buffer, 0, read);
+                    totalCopied += read;
+                    bytesCopiedProgress?.Report(totalCopied);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (File.Exists(destinationWindowsPath)) File.Delete(destinationWindowsPath);
+            }
+            catch
+            {
+                // Ignore cleanup failure
+            }
+            throw;
         }
 
         // Set modification time
@@ -353,11 +384,17 @@ public sealed class Ext4FileSystem : IDisposable
     /// <summary>
     /// Safely extracts an entire directory hierarchy into a Windows folder.
     /// </summary>
-    public void ExtractDirectory(Ext4Inode dirInode, string destinationWindowsFolder, IProgress<string>? progress = null)
+    public void ExtractDirectory(
+        Ext4Inode dirInode,
+        string destinationWindowsFolder,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(dirInode);
         ArgumentNullException.ThrowIfNull(destinationWindowsFolder);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (!Directory.Exists(destinationWindowsFolder))
         {
@@ -367,19 +404,74 @@ public sealed class Ext4FileSystem : IDisposable
         var items = ListDirectory(dirInode);
         foreach (var item in items)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string destPath = Path.Combine(destinationWindowsFolder, Ext4TransferPlan.SanitizeWindowsName(item.Name));
 
             if (item.IsDirectory)
             {
                 progress?.Report($"Creating directory {item.Name}...");
-                ExtractDirectory(item.Inode, destPath, progress);
+                ExtractDirectory(item.Inode, destPath, progress, cancellationToken);
             }
             else if (item.IsRegularFile)
             {
                 progress?.Report($"Extracting {item.Name} ({item.FormattedSize})...");
-                ExtractFile(item.Inode, destPath);
+                ExtractFile(item.Inode, destPath, bytesCopiedProgress: null, cancellationToken);
             }
         }
+    }
+
+    public void ExtractTransferPlan(
+        Ext4TransferPlan plan,
+        string destinationRootFolder,
+        IProgress<Ext4TransferProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureNotDisposed();
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(destinationRootFolder);
+
+        Directory.CreateDirectory(destinationRootFolder);
+
+        ulong completedFileBytes = 0;
+        int totalEntries = plan.Entries.Count;
+
+        for (int i = 0; i < totalEntries; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = plan.Entries[i];
+            string destPath = Path.Combine(destinationRootFolder, entry.RelativePath);
+
+            if (entry.IsDirectory)
+            {
+                Directory.CreateDirectory(destPath);
+                progress?.Report(new Ext4TransferProgress(i + 1, totalEntries, completedFileBytes, plan.TotalBytes, entry.FileName));
+            }
+            else
+            {
+                ulong baseBytes = completedFileBytes;
+                ulong lastReportedBytes = baseBytes;
+                IProgress<long>? fileProgress = progress == null
+                    ? null
+                    : new DirectProgress<long>(copied =>
+                    {
+                        ulong current = baseBytes + (ulong)copied;
+                        if (current - lastReportedBytes >= 256 * 1024)
+                        {
+                            lastReportedBytes = current;
+                            progress.Report(new Ext4TransferProgress(i + 1, totalEntries, current, plan.TotalBytes, entry.FileName));
+                        }
+                    });
+
+                ExtractFile(entry.SourceItem.Inode, destPath, fileProgress, cancellationToken);
+                completedFileBytes += entry.Size;
+                progress?.Report(new Ext4TransferProgress(i + 1, totalEntries, completedFileBytes, plan.TotalBytes, entry.FileName));
+            }
+        }
+    }
+
+    private sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 
     private void EnsureNotDisposed()

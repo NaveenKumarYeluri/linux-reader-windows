@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private bool _sortAscending = true;
     private string _currentDirectoryPath = "/";
     private CancellationTokenSource? _searchCts;
+    private CancellationTokenSource? _exportCts;
     private Ext4Item? _selectedItem;
     private string? _cachedTextPreview;
     private string? _cachedHexPreview;
@@ -1605,9 +1606,14 @@ public partial class MainWindow : Window
         MessageBox.Show(sb.ToString(), $"Inode Metadata - {_selectedItem.Name}", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
-    private void BtnExport_Click(object sender, RoutedEventArgs e)
+    private async void BtnExport_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveFileSystem == null) return;
+        if (_activePartitionSession == null) return;
+        if (_exportCts != null)
+        {
+            MessageBox.Show(this, "An export is already in progress. Cancel it before starting another.", "Export Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
 
         var selectedItems = LstFiles.SelectedItems
             .OfType<DisplayFileItem>()
@@ -1624,7 +1630,7 @@ public partial class MainWindow : Window
         if (selectedItems.Count == 1 && !selectedItems[0].IsDirectory)
         {
             var single = selectedItems[0];
-            var singlePlan = Ext4TransferPlan.Build(ActiveFileSystem, new[] { single }, maxRelativePathLength: int.MaxValue);
+            var singlePlan = Ext4TransferPlan.Build(_activePartitionSession.FileSystem, new[] { single }, maxRelativePathLength: int.MaxValue);
             if (singlePlan.Entries.Count == 0)
             {
                 string reason = singlePlan.SkippedItems.Count > 0 ? singlePlan.SkippedItems[0] : "Unsupported item type";
@@ -1635,11 +1641,10 @@ public partial class MainWindow : Window
             var targetEntry = singlePlan.Entries[0];
             if (targetEntry.IsDirectory)
             {
-                ExportItemsToFolder(selectedItems, $"Select Windows destination folder for '{single.Name}'");
+                await ExportItemsToFolderAsync(selectedItems, $"Select Windows destination folder for '{single.Name}'");
                 return;
             }
 
-            // Single file export
             var saveDialog = new SaveFileDialog
             {
                 Title = $"Save '{single.Name}' to Windows",
@@ -1648,18 +1653,7 @@ public partial class MainWindow : Window
 
             if (saveDialog.ShowDialog() == true)
             {
-                try
-                {
-                    TxtStatus.Text = $"Saving {single.Name}...";
-                    ActiveFileSystem.ExtractFile(targetEntry.SourceItem.Inode, saveDialog.FileName);
-                    MessageBox.Show($"File saved successfully:\n{saveDialog.FileName}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-                    TxtStatus.Text = $"Saved {single.Name}.";
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Export error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                    TxtStatus.Text = $"Export error: {ex.Message}";
-                }
+                await ExportSingleFileAsync(targetEntry, saveDialog.FileName);
             }
             return;
         }
@@ -1667,12 +1661,77 @@ public partial class MainWindow : Window
         string title = selectedItems.Count == 1
             ? $"Select Windows destination folder for '{selectedItems[0].Name}'"
             : $"Select Windows destination folder for {selectedItems.Count} selected items";
-        ExportItemsToFolder(selectedItems, title);
+        await ExportItemsToFolderAsync(selectedItems, title);
     }
 
-    private void ExportItemsToFolder(IReadOnlyList<Ext4Item> items, string dialogTitle)
+    private void BtnCancelExport_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveFileSystem == null) return;
+        _exportCts?.Cancel();
+        BtnCancelExport.IsEnabled = false;
+        TxtStatus.Text = "Cancelling export...";
+    }
+
+    private async Task ExportSingleFileAsync(Ext4TransferEntry entry, string destinationPath)
+    {
+        if (_activePartitionSession == null) return;
+
+        var session = _activePartitionSession;
+        var cts = new CancellationTokenSource();
+        _exportCts = cts;
+
+        PbExport.IsIndeterminate = entry.Size == 0;
+        PbExport.Value = 0;
+        PbExport.Visibility = Visibility.Visible;
+        BtnCancelExport.IsEnabled = true;
+        BtnCancelExport.Visibility = Visibility.Visible;
+        TxtStatus.Text = $"Saving {entry.FileName}...";
+
+        try
+        {
+            ulong totalBytes = Math.Max(1UL, entry.Size);
+            ulong lastReported = 0;
+            IProgress<long> progress = new Progress<long>(copied =>
+            {
+                if ((ulong)copied - lastReported >= 256 * 1024 || (ulong)copied >= entry.Size)
+                {
+                    lastReported = (ulong)copied;
+                    PbExport.Value = Math.Min(100.0, copied * 100.0 / totalBytes);
+                    TxtStatus.Text = $"Saving {entry.FileName}: {DeviceManager.FormatBytes(copied)} / {DeviceManager.FormatBytes((long)entry.Size)}";
+                }
+            });
+
+            await Task.Run(() =>
+            {
+                using var lease = session.AcquireLease();
+                session.FileSystem.ExtractFile(entry.SourceItem.Inode, destinationPath, progress, cts.Token);
+            }, cts.Token);
+
+            PbExport.Value = 100;
+            MessageBox.Show($"File saved successfully:\n{destinationPath}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            TxtStatus.Text = $"Saved {entry.FileName}.";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatus.Text = $"Export of '{entry.FileName}' cancelled.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Export error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            TxtStatus.Text = $"Export error: {ex.Message}";
+        }
+        finally
+        {
+            PbExport.Visibility = Visibility.Collapsed;
+            PbExport.IsIndeterminate = false;
+            BtnCancelExport.Visibility = Visibility.Collapsed;
+            _exportCts = null;
+            cts.Dispose();
+        }
+    }
+
+    private async Task ExportItemsToFolderAsync(IReadOnlyList<Ext4Item> items, string dialogTitle)
+    {
+        if (_activePartitionSession == null) return;
 
         var folderDialog = new OpenFolderDialog
         {
@@ -1681,30 +1740,50 @@ public partial class MainWindow : Window
 
         if (folderDialog.ShowDialog() != true) return;
 
+        var session = _activePartitionSession;
+        var cts = new CancellationTokenSource();
+        _exportCts = cts;
+
+        PbExport.IsIndeterminate = true;
+        PbExport.Value = 0;
+        PbExport.Visibility = Visibility.Visible;
+        BtnCancelExport.IsEnabled = true;
+        BtnCancelExport.Visibility = Visibility.Visible;
+        TxtStatus.Text = "Scanning selection for export...";
+
         try
         {
-            var plan = Ext4TransferPlan.Build(ActiveFileSystem, items, maxRelativePathLength: int.MaxValue);
+            Ext4TransferPlan plan = await Task.Run(() =>
+            {
+                using var lease = session.AcquireLease();
+                return Ext4TransferPlan.Build(session.FileSystem, items, maxRelativePathLength: int.MaxValue);
+            }, cts.Token);
+
             if (plan.Entries.Count == 0)
             {
                 MessageBox.Show("No extractable files or directories were found in the selection.", "Export Notice", MessageBoxButton.OK, MessageBoxImage.Information);
+                TxtStatus.Text = "Nothing to export.";
                 return;
             }
 
-            foreach (var entry in plan.Entries)
+            PbExport.IsIndeterminate = plan.TotalBytes == 0 && plan.Entries.Count == 0;
+            var progress = new Progress<Ext4TransferProgress>(p =>
             {
-                string destPath = Path.Combine(folderDialog.FolderName, entry.RelativePath);
-                if (entry.IsDirectory)
-                {
-                    TxtStatus.Text = $"Creating directory {entry.FileName}...";
-                    Directory.CreateDirectory(destPath);
-                }
-                else
-                {
-                    TxtStatus.Text = $"Extracting {entry.FileName} ({DeviceManager.FormatBytes((long)entry.Size)})...";
-                    ActiveFileSystem.ExtractFile(entry.SourceItem.Inode, destPath);
-                }
-            }
+                PbExport.IsIndeterminate = false;
+                double pct = p.TotalBytes > 0
+                    ? p.CopiedBytes * 100.0 / p.TotalBytes
+                    : p.ProcessedEntries * 100.0 / Math.Max(1, p.TotalEntries);
+                PbExport.Value = Math.Min(100.0, pct);
+                TxtStatus.Text = $"Extracting ({p.ProcessedEntries}/{p.TotalEntries}): {p.CurrentName}";
+            });
 
+            await Task.Run(() =>
+            {
+                using var lease = session.AcquireLease();
+                session.FileSystem.ExtractTransferPlan(plan, folderDialog.FolderName, progress, cts.Token);
+            }, cts.Token);
+
+            PbExport.Value = 100;
             string resultLocation = items.Count == 1
                 ? Path.Combine(folderDialog.FolderName, plan.Entries[0].RelativePath)
                 : folderDialog.FolderName;
@@ -1718,10 +1797,22 @@ public partial class MainWindow : Window
                 ? $"Extraction finished ({plan.SkippedItems.Count} item(s) skipped)."
                 : "Extraction finished successfully.";
         }
+        catch (OperationCanceledException)
+        {
+            TxtStatus.Text = "Export cancelled.";
+        }
         catch (Exception ex)
         {
             MessageBox.Show($"Export error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             TxtStatus.Text = $"Extraction failed: {ex.Message}";
+        }
+        finally
+        {
+            PbExport.Visibility = Visibility.Collapsed;
+            PbExport.IsIndeterminate = false;
+            BtnCancelExport.Visibility = Visibility.Collapsed;
+            _exportCts = null;
+            cts.Dispose();
         }
     }
 
@@ -1739,11 +1830,11 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
-        if (Volatile.Read(ref _activeAsyncTransfers) > 0)
+        if (Volatile.Read(ref _activeAsyncTransfers) > 0 || _exportCts != null)
         {
             var result = MessageBox.Show(
                 this,
-                "A drag-and-drop file copy to Windows is still in progress.\n\nClosing Linux Reader now will interrupt the transfer. Close anyway?",
+                "A file transfer or export to Windows is still in progress.\n\nClosing Linux Reader now will interrupt it. Close anyway?",
                 "Transfer In Progress",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
@@ -1754,6 +1845,8 @@ public partial class MainWindow : Window
                 e.Cancel = true;
                 return;
             }
+
+            _exportCts?.Cancel();
         }
 
         WindowStateManager.SaveState(this, ColLeftPane.ActualWidth, ColRightPane.ActualWidth);

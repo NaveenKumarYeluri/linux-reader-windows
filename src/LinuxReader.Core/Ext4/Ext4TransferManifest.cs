@@ -12,6 +12,13 @@ public sealed record Ext4TransferEntry(
     DateTimeOffset AccessTime,
     DateTimeOffset ModificationTime);
 
+public sealed record Ext4TransferProgress(
+    int ProcessedEntries,
+    int TotalEntries,
+    ulong CopiedBytes,
+    ulong TotalBytes,
+    string CurrentName);
+
 public sealed class Ext4TransferPlan
 {
     public const int ShellMaxRelativePathLength = 259;
