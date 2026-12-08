@@ -100,39 +100,95 @@ public sealed class Ext4BlockReader
 
     private void ParseLegacyBlocks(Ext4Inode inode, List<Ext4ExtentRange> extents)
     {
+        if (inode.Size == 0 || _blockSize < 4)
+        {
+            return;
+        }
+
         byte[] blockData = inode.BlockData;
+        ulong maxLogicalBlocks = (inode.Size / _blockSize) + (inode.Size % _blockSize != 0 ? 1UL : 0UL);
         ulong logicalBlock = 0;
 
         // Direct blocks: 0..11
-        for (int i = 0; i < 12 && i * 4 < blockData.Length; i++)
+        for (int i = 0; i < 12 && i * 4 + 4 <= blockData.Length && logicalBlock < maxLogicalBlocks; i++)
         {
             uint physBlock = BitConverter.ToUInt32(blockData, i * 4);
-            if (physBlock != 0)
-            {
-                extents.Add(new Ext4ExtentRange(logicalBlock, physBlock, 1));
-            }
-            logicalBlock++;
+            ParseIndirectBlock(physBlock, depth: 0, ref logicalBlock, maxLogicalBlocks, extents);
         }
 
-        // Indirect block: 12
-        if (blockData.Length >= 52)
+        // Single (12), Double (13), and Triple (14) indirect blocks
+        for (int level = 1; level <= 3 && logicalBlock < maxLogicalBlocks; level++)
         {
-            uint indirectBlock = BitConverter.ToUInt32(blockData, 48);
-            if (indirectBlock != 0)
+            int offset = (11 + level) * 4;
+            if (blockData.Length < offset + 4)
             {
-                byte[] block = ReadBlock(indirectBlock);
-                int count = block.Length / 4;
-                for (int i = 0; i < count; i++)
-                {
-                    uint phys = BitConverter.ToUInt32(block, i * 4);
-                    if (phys != 0)
-                    {
-                        extents.Add(new Ext4ExtentRange(logicalBlock, phys, 1));
-                    }
-                    logicalBlock++;
-                }
+                break;
+            }
+
+            uint indirectBlock = BitConverter.ToUInt32(blockData, offset);
+            ParseIndirectBlock(indirectBlock, depth: level, ref logicalBlock, maxLogicalBlocks, extents);
+        }
+    }
+
+    private void ParseIndirectBlock(
+        uint blockNumber,
+        int depth,
+        ref ulong logicalBlock,
+        ulong maxLogicalBlocks,
+        List<Ext4ExtentRange> extents)
+    {
+        if (logicalBlock >= maxLogicalBlocks)
+        {
+            return;
+        }
+
+        if (blockNumber == 0)
+        {
+            logicalBlock += GetIndirectSubtreeBlockSpan(depth);
+            return;
+        }
+
+        if (depth == 0)
+        {
+            AppendContiguousRange(extents, logicalBlock, blockNumber);
+            logicalBlock++;
+            return;
+        }
+
+        byte[] block = ReadBlock(blockNumber);
+        int count = block.Length / 4;
+        for (int i = 0; i < count && logicalBlock < maxLogicalBlocks; i++)
+        {
+            uint entry = BitConverter.ToUInt32(block, i * 4);
+            ParseIndirectBlock(entry, depth - 1, ref logicalBlock, maxLogicalBlocks, extents);
+        }
+    }
+
+    private ulong GetIndirectSubtreeBlockSpan(int depth)
+    {
+        ulong pointersPerBlock = _blockSize / 4;
+        ulong span = 1;
+        for (int i = 0; i < depth; i++)
+        {
+            span *= pointersPerBlock;
+        }
+        return span;
+    }
+
+    private static void AppendContiguousRange(List<Ext4ExtentRange> extents, ulong logicalBlock, uint physicalBlock)
+    {
+        if (extents.Count > 0)
+        {
+            var last = extents[^1];
+            if (last.LogicalBlock + last.BlockCount == logicalBlock &&
+                last.PhysicalBlock + last.BlockCount == physicalBlock)
+            {
+                extents[^1] = last with { BlockCount = last.BlockCount + 1 };
+                return;
             }
         }
+
+        extents.Add(new Ext4ExtentRange(logicalBlock, physicalBlock, 1));
     }
 
     public byte[] ReadBlock(ulong blockNumber)

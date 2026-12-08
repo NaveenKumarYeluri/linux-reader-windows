@@ -107,10 +107,21 @@ public sealed class Ext4FileStream : Stream
 
     private ulong ResolvePhysicalBlock(ulong logicalBlock)
     {
-        for (int i = 0; i < _extents.Count; i++)
+        int lo = 0;
+        int hi = _extents.Count - 1;
+        while (lo <= hi)
         {
-            var ext = _extents[i];
-            if (logicalBlock >= ext.LogicalBlock && logicalBlock < ext.LogicalBlock + ext.BlockCount)
+            int mid = lo + ((hi - lo) >> 1);
+            var ext = _extents[mid];
+            if (logicalBlock < ext.LogicalBlock)
+            {
+                hi = mid - 1;
+            }
+            else if (logicalBlock >= ext.LogicalBlock + ext.BlockCount)
+            {
+                lo = mid + 1;
+            }
+            else
             {
                 return ext.PhysicalBlock + (logicalBlock - ext.LogicalBlock);
             }

@@ -203,4 +203,79 @@ public class Ext4Tests
             }
         }
     }
+
+    [Fact]
+    public void LegacyIndirectBlocks_ParsesDirectSingleDoubleAndTripleIndirect()
+    {
+        const uint blockSize = 1024;
+        byte[] disk = new byte[64 * blockSize];
+
+        // Logical blocks mapped across all 4 legacy indirection levels (pointersPerBlock = 256):
+        // - Direct [0] -> physical block 10
+        // - Single indirect i_block[12] = block 20; entry [3] (logical 12 + 3 = 15) -> physical block 11
+        // - Double indirect i_block[13] = block 21; entry [1] -> block 22; entry [2] (logical 268 + 256 + 2 = 526) -> physical block 12
+        // - Triple indirect i_block[14] = block 23; entry [0] -> block 24; entry [1] -> block 25; entry [3] (logical 65804 + 256 + 3 = 66063) -> physical block 13
+
+        byte[] blockData = new byte[60];
+        BitConverter.GetBytes(10u).CopyTo(blockData, 0);   // Direct 0
+        BitConverter.GetBytes(20u).CopyTo(blockData, 48);  // Single indirect
+        BitConverter.GetBytes(21u).CopyTo(blockData, 52);  // Double indirect
+        BitConverter.GetBytes(23u).CopyTo(blockData, 56);  // Triple indirect
+
+        BitConverter.GetBytes(11u).CopyTo(disk, 20 * (int)blockSize + 3 * 4);
+        BitConverter.GetBytes(22u).CopyTo(disk, 21 * (int)blockSize + 1 * 4);
+        BitConverter.GetBytes(12u).CopyTo(disk, 22 * (int)blockSize + 2 * 4);
+        BitConverter.GetBytes(24u).CopyTo(disk, 23 * (int)blockSize + 0 * 4);
+        BitConverter.GetBytes(25u).CopyTo(disk, 24 * (int)blockSize + 1 * 4);
+        BitConverter.GetBytes(13u).CopyTo(disk, 25 * (int)blockSize + 3 * 4);
+
+        Encoding.ASCII.GetBytes("DIRECT").CopyTo(disk, 10 * (int)blockSize);
+        Encoding.ASCII.GetBytes("SINGLE").CopyTo(disk, 11 * (int)blockSize);
+        Encoding.ASCII.GetBytes("DOUBLE").CopyTo(disk, 12 * (int)blockSize);
+        Encoding.ASCII.GetBytes("TRIPLE").CopyTo(disk, 13 * (int)blockSize);
+
+        ulong fileSize = 66064UL * blockSize;
+        var inode = new Ext4Inode
+        {
+            InodeNumber = 42,
+            Mode = (ushort)(Ext4Inode.S_IFREG | 0x01A4),
+            Size = fileSize,
+            Flags = 0, // Legacy direct/indirect block pointers
+            BlockData = blockData
+        };
+
+        using var diskStream = new MemoryStream(disk);
+        var reader = new Ext4BlockReader(diskStream, blockSize);
+        var extents = reader.GetExtents(inode);
+
+        Assert.Equal(4, extents.Count);
+        Assert.Equal(new Ext4ExtentRange(0, 10, 1), extents[0]);
+        Assert.Equal(new Ext4ExtentRange(15, 11, 1), extents[1]);
+        Assert.Equal(new Ext4ExtentRange(526, 12, 1), extents[2]);
+        Assert.Equal(new Ext4ExtentRange(66063, 13, 1), extents[3]);
+
+        using var fileStream = new Ext4FileStream(diskStream, blockSize, inode, extents);
+        byte[] buf = new byte[6];
+
+        fileStream.Seek(0, SeekOrigin.Begin);
+        Assert.Equal(6, fileStream.Read(buf, 0, 6));
+        Assert.Equal("DIRECT", Encoding.ASCII.GetString(buf));
+
+        // Sparse hole at logical block 5
+        fileStream.Seek(5L * blockSize, SeekOrigin.Begin);
+        Assert.Equal(6, fileStream.Read(buf, 0, 6));
+        Assert.All(buf, b => Assert.Equal(0, b));
+
+        fileStream.Seek(15L * blockSize, SeekOrigin.Begin);
+        Assert.Equal(6, fileStream.Read(buf, 0, 6));
+        Assert.Equal("SINGLE", Encoding.ASCII.GetString(buf));
+
+        fileStream.Seek(526L * blockSize, SeekOrigin.Begin);
+        Assert.Equal(6, fileStream.Read(buf, 0, 6));
+        Assert.Equal("DOUBLE", Encoding.ASCII.GetString(buf));
+
+        fileStream.Seek(66063L * blockSize, SeekOrigin.Begin);
+        Assert.Equal(6, fileStream.Read(buf, 0, 6));
+        Assert.Equal("TRIPLE", Encoding.ASCII.GetString(buf));
+    }
 }
