@@ -28,7 +28,7 @@
                                FontSize="17"
                                FontWeight="SemiBold"/>
                     <TextBlock x:Name="TxtAboutSubtitle"
-                               Text="v1.3.1 • Strict Read-Only Ext2 / Ext3 / Ext4 Access"
+                               Text="v1.4.0 • Strict Read-Only Ext2 / Ext3 / Ext4 Access"
                                Foreground="#94A3B8"
                                FontSize="12"
                                Margin="0,3,0,0"/>
@@ -71,7 +71,7 @@
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Installed Version" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
-                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtValVersion" Text="v1.3.1" Foreground="#0F172A" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtValVersion" Text="v1.4.0" Foreground="#0F172A" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,7"/>
 
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="Distribution Mode" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
                 <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtValDistribution" Text="Portable Single-File" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
