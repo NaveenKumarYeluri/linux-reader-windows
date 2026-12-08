@@ -1,0 +1,196 @@
+<Window x:Class="LinuxReader.Gui.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About Linux File Reader for Windows"
+        Width="560"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="#F8FAFC"
+        FontFamily="Segoe UI">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0" Background="#0F172A" Padding="20,16">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtAboutTitle"
+                               Text="Linux File Reader for Windows"
+                               Foreground="#FFFFFF"
+                               FontSize="17"
+                               FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtAboutSubtitle"
+                               Text="v1.3.1 • Strict Read-Only Ext2 / Ext3 / Ext4 Access"
+                               Foreground="#94A3B8"
+                               FontSize="12"
+                               Margin="0,3,0,0"/>
+                </StackPanel>
+                <Border x:Name="BadgeUpdateState"
+                        DockPanel.Dock="Right"
+                        CornerRadius="4"
+                        Padding="10,5"
+                        VerticalAlignment="Center"
+                        Background="#334155">
+                    <TextBlock x:Name="TxtUpdateBadge"
+                               Text="Version Info"
+                               Foreground="#F8FAFC"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"/>
+                </Border>
+            </DockPanel>
+        </Border>
+
+        <!-- Runtime & Distribution Details -->
+        <Border Grid.Row="1"
+                Margin="16,16,16,0"
+                Padding="14"
+                Background="#FFFFFF"
+                BorderBrush="#E2E8F0"
+                BorderThickness="1"
+                CornerRadius="6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Installed Version" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="TxtValVersion" Text="v1.3.1" Foreground="#0F172A" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,7"/>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Distribution Mode" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtValDistribution" Text="Portable Single-File" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Privilege Level" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtValPrivilege" Text="Standard User" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Text=".NET Runtime" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtValRuntime" Text=".NET 8.0" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Window Layout" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtValWindowSize" Text="1065 × 605 px" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
+
+                <TextBlock Grid.Row="5" Grid.Column="0" Text="Executable Path" Foreground="#64748B" FontSize="12" VerticalAlignment="Top"/>
+                <TextBox Grid.Row="5" Grid.Column="1"
+                         x:Name="TxtValExePath"
+                         IsReadOnly="True"
+                         BorderThickness="0"
+                         Background="Transparent"
+                         Foreground="#334155"
+                         FontSize="11.5"
+                         TextWrapping="Wrap"
+                         Padding="0"/>
+            </Grid>
+        </Border>
+
+        <!-- Update Check Banner -->
+        <Border Grid.Row="2"
+                x:Name="BorderUpdateBanner"
+                Margin="16,12,16,0"
+                Padding="12"
+                Background="#EFF6FF"
+                BorderBrush="#BFDBFE"
+                BorderThickness="1"
+                CornerRadius="6">
+            <DockPanel LastChildFill="True">
+                <Button x:Name="BtnDownloadRelease"
+                        DockPanel.Dock="Right"
+                        Content="⬇️ Download Release"
+                        Click="BtnDownloadRelease_Click"
+                        Padding="10,6"
+                        Background="#059669"
+                        Foreground="#FFFFFF"
+                        BorderThickness="0"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        Cursor="Hand"
+                        VerticalAlignment="Center"
+                        Margin="10,0,0,0"
+                        Visibility="Collapsed"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtUpdateHeadline"
+                               Text="Check GitHub Releases for newer builds."
+                               Foreground="#1E3A8A"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"/>
+                    <TextBlock x:Name="TxtUpdateDetails"
+                               Text="Your window size and pane proportions are saved automatically across restarts (Ctrl+0 resets layout)."
+                               Foreground="#475569"
+                               FontSize="11.5"
+                               Margin="0,3,0,0"
+                               TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Action Buttons -->
+        <Border Grid.Row="3" Padding="16,14,16,16">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="BtnCheckUpdates"
+                            Content="🔄 Check for Updates"
+                            Click="BtnCheckUpdates_Click"
+                            Padding="10,6"
+                            Background="#FFFFFF"
+                            Foreground="#1E293B"
+                            BorderBrush="#CBD5E1"
+                            BorderThickness="1"
+                            FontSize="12"
+                            Cursor="Hand"
+                            Margin="0,0,8,0"/>
+                    <Button x:Name="BtnOpenReleases"
+                            Content="🌐 Releases Page"
+                            Click="BtnOpenReleases_Click"
+                            Padding="10,6"
+                            Background="#FFFFFF"
+                            Foreground="#1E293B"
+                            BorderBrush="#CBD5E1"
+                            BorderThickness="1"
+                            FontSize="12"
+                            Cursor="Hand"
+                            Margin="0,0,8,0"/>
+                    <Button x:Name="BtnAboutResetWindow"
+                            Content="↺ Reset Size"
+                            Click="BtnAboutResetWindow_Click"
+                            Padding="10,6"
+                            Background="#F1F5F9"
+                            Foreground="#475569"
+                            BorderBrush="#CBD5E1"
+                            BorderThickness="1"
+                            FontSize="12"
+                            Cursor="Hand"/>
+                </StackPanel>
+
+                <Button x:Name="BtnCloseAbout"
+                        DockPanel.Dock="Right"
+                        Content="Close"
+                        IsCancel="True"
+                        IsDefault="True"
+                        Click="BtnCloseAbout_Click"
+                        Padding="16,6"
+                        Background="#1E293B"
+                        Foreground="#FFFFFF"
+                        BorderThickness="0"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        Cursor="Hand"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

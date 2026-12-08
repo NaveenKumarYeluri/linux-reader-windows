@@ -48,6 +48,21 @@ internal static class WindowStateManager
         return ver != null ? $"v{ver.Major}.{ver.Minor}.{ver.Build}" : "v1.0.0";
     }
 
+    public static (string DistributionMode, string ExecutablePath) GetDistributionInfo()
+    {
+        string exePath = Environment.ProcessPath ?? Environment.GetCommandLineArgs()[0];
+        string localAppDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "Linux File Reader");
+        string programFilesDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        bool isInstalled = exePath.StartsWith(localAppDir, StringComparison.OrdinalIgnoreCase) ||
+                           exePath.StartsWith(programFilesDir, StringComparison.OrdinalIgnoreCase);
+
+        return (isInstalled ? "Installed" : "Portable Single-File", exePath);
+    }
+
     public static WindowBoundsState? LoadState()
     {
         try

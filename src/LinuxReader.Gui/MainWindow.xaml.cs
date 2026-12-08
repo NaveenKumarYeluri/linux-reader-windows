@@ -13,6 +13,7 @@ using System.Windows.Media.Media3D;
 using LinuxReader.Core.Ext4;
 using LinuxReader.Core.IO;
 using LinuxReader.Core.Partitions;
+using LinuxReader.Core.Versioning;
 using LinuxReader.Gui.DragDrop;
 using Microsoft.Win32;
 
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
     private string _currentDirectoryPath = "/";
     private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _exportCts;
+    private ReleaseUpdateInfo? _latestUpdateInfo;
     private Ext4Item? _selectedItem;
     private string? _cachedTextPreview;
     private string? _cachedHexPreview;
@@ -252,42 +254,59 @@ public partial class MainWindow : Window
 
     private void BtnVersionInfo_Click(object sender, RoutedEventArgs e)
     {
-        string version = WindowStateManager.GetAppVersionDisplay();
-        string exePath = Environment.ProcessPath ?? Environment.GetCommandLineArgs()[0];
-        string localAppDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs",
-            "Linux File Reader");
-        string programFilesDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-
-        bool isInstalled = exePath.StartsWith(localAppDir, StringComparison.OrdinalIgnoreCase) ||
-                           exePath.StartsWith(programFilesDir, StringComparison.OrdinalIgnoreCase);
-        string runMode = isInstalled ? "Installed" : "Portable Single-File";
-        string privileges = DeviceManager.IsAdministrator() ? "Administrator" : "Standard User";
-
-        var info = new StringBuilder();
-        info.AppendLine($"Linux File Reader for Windows ({version})");
-        info.AppendLine();
-        info.AppendLine($"Distribution Mode: {runMode}");
-        info.AppendLine($"Privilege Level: {privileges}");
-        info.AppendLine($"Runtime: .NET {Environment.Version} ({RuntimeInformationDescription()})");
-        info.AppendLine($"Window Size: {Math.Round(ActualWidth)} × {Math.Round(ActualHeight)} px");
-        info.AppendLine($"Executable: {exePath}");
-        info.AppendLine();
-        info.AppendLine("Tip: Resize or move the window anytime—your layout is saved automatically. Press Ctrl+0 or click '↺ Reset Size' to restore defaults.");
-
-        MessageBox.Show(this, info.ToString(), $"About Linux File Reader {version}", MessageBoxButton.OK, MessageBoxImage.Information);
+        var aboutWindow = new AboutWindow(
+            this,
+            _latestUpdateInfo,
+            ResetWindowLayout,
+            ApplyDiscoveredUpdateInfo)
+        {
+            Owner = this
+        };
+        aboutWindow.ShowDialog();
     }
 
-    private static string RuntimeInformationDescription()
+    private void ApplyDiscoveredUpdateInfo(ReleaseUpdateInfo? info)
     {
-        return System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString();
+        _latestUpdateInfo = info;
+        if (info is not { IsUpdateAvailable: true })
+            return;
+
+        string currentVersion = WindowStateManager.GetAppVersionDisplay();
+        BtnVersionInfo.Content = $"⬆️ {info.LatestVersionTag}";
+        BtnVersionInfo.Background = new SolidColorBrush(Color.FromRgb(236, 253, 245));
+        BtnVersionInfo.Foreground = new SolidColorBrush(Color.FromRgb(4, 120, 87));
+        BtnVersionInfo.BorderBrush = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+        BtnVersionInfo.ToolTip = $"Update available: {info.LatestVersionTag} (current {currentVersion}). Click for About & Updates.";
+    }
+
+    private async Task CheckForUpdatesInBackgroundAsync()
+    {
+        try
+        {
+            string version = WindowStateManager.GetAppVersionDisplay();
+            ReleaseUpdateCheckResult result = await AppUpdateChecker.CheckLatestReleaseAsync(version).ConfigureAwait(false);
+            if (!result.Succeeded || result.Info is null)
+                return;
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (IsLoaded)
+                {
+                    ApplyDiscoveredUpdateInfo(result.Info);
+                }
+            });
+        }
+        catch
+        {
+            // Startup update checks stay silent when offline or blocked.
+        }
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         UpdateAdminStatusUI();
         _ = Task.Run(CleanupOldClipboardStaging);
+        _ = CheckForUpdatesInBackgroundAsync();
 
         if (DeviceManager.IsAdministrator())
         {
