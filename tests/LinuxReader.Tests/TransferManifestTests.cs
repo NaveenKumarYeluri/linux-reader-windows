@@ -64,6 +64,11 @@ public class TransferManifestTests
             Assert.Contains(plan.Entries, e => e.IsDirectory && e.RelativePath == "etc");
             Assert.Contains(plan.Entries, e => !e.IsDirectory && e.RelativePath == @"etc\config.json");
 
+            var topLevel = plan.GetTopLevelRelativePaths();
+            Assert.Equal(2, topLevel.Count);
+            Assert.Contains("welcome.txt", topLevel);
+            Assert.Contains("etc", topLevel);
+
             // Verify root node drag uses volume name fallback
             var rootInode = fs.GetRootInode();
             var rootNodeItem = new Ext4Item
@@ -78,6 +83,7 @@ public class TransferManifestTests
             Assert.Contains(rootPlan.Entries, e => e.IsDirectory && e.RelativePath == "LinuxDemoDisk");
             Assert.Contains(rootPlan.Entries, e => !e.IsDirectory && e.RelativePath == @"LinuxDemoDisk\welcome.txt");
             Assert.Contains(rootPlan.Entries, e => !e.IsDirectory && e.RelativePath == @"LinuxDemoDisk\etc\config.json");
+            Assert.Equal(new[] { "LinuxDemoDisk" }, rootPlan.GetTopLevelRelativePaths());
         }
         finally
         {

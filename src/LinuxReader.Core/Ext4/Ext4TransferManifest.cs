@@ -36,6 +36,15 @@ public sealed class Ext4TransferPlan
     public int DirectoryCount { get; }
     public ulong TotalBytes { get; }
 
+    public IReadOnlyList<string> GetTopLevelRelativePaths()
+    {
+        return Entries
+            .Select(e => e.RelativePath)
+            .Where(p => !p.Contains('\\'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private Ext4TransferPlan(
         IReadOnlyList<Ext4TransferEntry> entries,
         IReadOnlyList<string> skippedItems,

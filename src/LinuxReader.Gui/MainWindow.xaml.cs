@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+﻿using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -112,7 +113,37 @@ public partial class MainWindow : Window
                 EnterPathEditMode();
                 e.Handled = true;
             }
+            else if (e.Key == Key.C && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+            {
+                if (IsFocusInside(LstFiles) || IsFocusInside(DirTreeView))
+                {
+                    _ = CopySelectionToWindowsClipboardAsync();
+                    e.Handled = true;
+                }
+            }
         }
+    }
+
+    private static bool IsFocusInside(DependencyObject container)
+    {
+        if (Keyboard.FocusedElement is not DependencyObject focused) return false;
+        return focused == container || FindAncestor<DependencyObject>(focused, d => d == container) != null;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current, Func<T, bool>? predicate = null) where T : DependencyObject
+    {
+        while (current != null)
+        {
+            if (current is T match && (predicate == null || predicate(match)))
+            {
+                return match;
+            }
+
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return null;
     }
 
     private void BtnEditPath_Click(object sender, RoutedEventArgs e)
@@ -256,6 +287,7 @@ public partial class MainWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         UpdateAdminStatusUI();
+        _ = Task.Run(CleanupOldClipboardStaging);
 
         if (DeviceManager.IsAdministrator())
         {
@@ -1005,6 +1037,7 @@ public partial class MainWindow : Window
     {
         bool hasSingle = selectionCount == 1 && singleItem != null;
         CtxOpenDefault.IsEnabled = hasSingle && !singleItem!.IsDirectory;
+        CtxCopyToWindows.IsEnabled = selectionCount >= 1;
         CtxExport.IsEnabled = selectionCount >= 1;
         CtxCopyPath.IsEnabled = hasSingle;
         CtxCopyContent.IsEnabled = hasSingle && !singleItem!.IsDirectory;
@@ -1249,7 +1282,7 @@ public partial class MainWindow : Window
         }
         else if (DeviceManager.IsAdministrator() && !outcome.WasQueriedByTarget)
         {
-            TxtStatus.Text = "Windows UAC blocks dragging from Administrator windows to standard Explorer. Use 'Export Selected...' or open disk images without Admin rights.";
+            TxtStatus.Text = "Windows UAC blocks dragging from Administrator windows to standard Explorer. Press Ctrl+C (then Ctrl+V in Explorer) or use 'Export Selected...'.";
         }
         else
         {
@@ -1283,22 +1316,6 @@ public partial class MainWindow : Window
     {
         return Math.Abs(current.X - start.X) >= SystemParameters.MinimumHorizontalDragDistance ||
                Math.Abs(current.Y - start.Y) >= SystemParameters.MinimumVerticalDragDistance;
-    }
-
-    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
-    {
-        while (current != null)
-        {
-            if (current is T match)
-            {
-                return match;
-            }
-
-            current = current is Visual or Visual3D
-                ? VisualTreeHelper.GetParent(current)
-                : LogicalTreeHelper.GetParent(current);
-        }
-        return null;
     }
 
     private void LstFiles_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1606,6 +1623,125 @@ public partial class MainWindow : Window
         MessageBox.Show(sb.ToString(), $"Inode Metadata - {_selectedItem.Name}", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    private async void CtxCopyToWindows_Click(object sender, RoutedEventArgs e)
+    {
+        await CopySelectionToWindowsClipboardAsync();
+    }
+
+    private List<Ext4Item> GetSelectedItemsForTransfer()
+    {
+        var selected = LstFiles.SelectedItems
+            .OfType<DisplayFileItem>()
+            .Select(d => d.SourceItem)
+            .ToList();
+
+        if (selected.Count > 0) return selected;
+
+        if (_selectedItem != null)
+        {
+            selected.Add(_selectedItem);
+            return selected;
+        }
+
+        if (IsFocusInside(DirTreeView) &&
+            DirTreeView.SelectedItem is TreeViewItem treeItem &&
+            treeItem.Tag is string path &&
+            ActiveFileSystem != null)
+        {
+            var inode = ActiveFileSystem.ResolvePath(path);
+            if (inode != null && inode.IsDirectory)
+            {
+                string folderName = path == "/"
+                    ? (string.IsNullOrWhiteSpace(ActiveFileSystem.Superblock.VolumeName)
+                        ? "LinuxRoot"
+                        : ActiveFileSystem.Superblock.VolumeName)
+                    : Path.GetFileName(path.TrimEnd('/'));
+                selected.Add(new Ext4Item
+                {
+                    Name = folderName,
+                    FullPath = path,
+                    InodeNumber = inode.InodeNumber,
+                    Inode = inode
+                });
+            }
+        }
+
+        return selected;
+    }
+
+    private static string ClipboardStagingRoot => Path.Combine(Path.GetTempPath(), "LinuxReader_Clipboard");
+
+    private static void CleanupOldClipboardStaging()
+    {
+        try
+        {
+            if (!Directory.Exists(ClipboardStagingRoot)) return;
+            DateTime cutoff = DateTime.UtcNow.AddHours(-24);
+            foreach (string dir in Directory.GetDirectories(ClipboardStagingRoot))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // Ignore directories locked by an active Explorer paste
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort temp cleanup
+        }
+    }
+
+    private async Task CopySelectionToWindowsClipboardAsync()
+    {
+        if (_activePartitionSession == null) return;
+        if (_exportCts != null)
+        {
+            TxtStatus.Text = "A transfer is already in progress. Cancel it before starting another.";
+            return;
+        }
+
+        var selectedItems = GetSelectedItemsForTransfer();
+        if (selectedItems.Count == 0) return;
+
+        string stagingDir = Path.Combine(ClipboardStagingRoot, $"{DateTime.UtcNow:yyyyMMddHHmmss}_{Guid.NewGuid():N}");
+        var plan = await RunPlanExtractionAsync(
+            selectedItems,
+            stagingDir,
+            confirmLargeBytesThreshold: 2UL * 1024 * 1024 * 1024,
+            actionVerb: "Staging for Windows Clipboard");
+
+        if (plan == null)
+        {
+            try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
+            return;
+        }
+
+        var topLevel = plan.GetTopLevelRelativePaths();
+        if (topLevel.Count == 0) return;
+
+        var dropList = new StringCollection();
+        foreach (string rel in topLevel)
+        {
+            string fullPath = Path.Combine(stagingDir, rel);
+            if (File.Exists(fullPath) || Directory.Exists(fullPath))
+            {
+                dropList.Add(fullPath);
+            }
+        }
+
+        if (dropList.Count == 0) return;
+
+        Clipboard.SetFileDropList(dropList);
+        TxtStatus.Text = $"Copied {DescribeTransferPlan(plan)} to Windows Clipboard — press Ctrl+V in Windows Explorer to paste.";
+    }
+
     private async void BtnExport_Click(object sender, RoutedEventArgs e)
     {
         if (_activePartitionSession == null) return;
@@ -1615,15 +1751,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var selectedItems = LstFiles.SelectedItems
-            .OfType<DisplayFileItem>()
-            .Select(d => d.SourceItem)
-            .ToList();
-
-        if (selectedItems.Count == 0 && _selectedItem != null)
-        {
-            selectedItems.Add(_selectedItem);
-        }
+        var selectedItems = GetSelectedItemsForTransfer();
 
         if (selectedItems.Count == 0) return;
 
@@ -1740,6 +1868,36 @@ public partial class MainWindow : Window
 
         if (folderDialog.ShowDialog() != true) return;
 
+        var plan = await RunPlanExtractionAsync(
+            items,
+            folderDialog.FolderName,
+            confirmLargeBytesThreshold: null,
+            actionVerb: "Extracting");
+
+        if (plan == null) return;
+
+        string resultLocation = items.Count == 1
+            ? Path.Combine(folderDialog.FolderName, plan.Entries[0].RelativePath)
+            : folderDialog.FolderName;
+
+        string skippedNote = plan.SkippedItems.Count > 0
+            ? $"\n\nSkipped {plan.SkippedItems.Count} unsupported/special item(s)."
+            : string.Empty;
+
+        MessageBox.Show($"Successfully extracted {DescribeTransferPlan(plan)} to:\n{resultLocation}{skippedNote}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        TxtStatus.Text = plan.SkippedItems.Count > 0
+            ? $"Extraction finished ({plan.SkippedItems.Count} item(s) skipped)."
+            : "Extraction finished successfully.";
+    }
+
+    private async Task<Ext4TransferPlan?> RunPlanExtractionAsync(
+        IReadOnlyList<Ext4Item> items,
+        string destinationFolder,
+        ulong? confirmLargeBytesThreshold,
+        string actionVerb)
+    {
+        if (_activePartitionSession == null) return null;
+
         var session = _activePartitionSession;
         var cts = new CancellationTokenSource();
         _exportCts = cts;
@@ -1749,7 +1907,7 @@ public partial class MainWindow : Window
         PbExport.Visibility = Visibility.Visible;
         BtnCancelExport.IsEnabled = true;
         BtnCancelExport.Visibility = Visibility.Visible;
-        TxtStatus.Text = "Scanning selection for export...";
+        TxtStatus.Text = "Scanning selection...";
 
         try
         {
@@ -1761,9 +1919,26 @@ public partial class MainWindow : Window
 
             if (plan.Entries.Count == 0)
             {
-                MessageBox.Show("No extractable files or directories were found in the selection.", "Export Notice", MessageBoxButton.OK, MessageBoxImage.Information);
-                TxtStatus.Text = "Nothing to export.";
-                return;
+                MessageBox.Show("No extractable files or directories were found in the selection.", "Transfer Notice", MessageBoxButton.OK, MessageBoxImage.Information);
+                TxtStatus.Text = "Nothing to transfer.";
+                return null;
+            }
+
+            if (confirmLargeBytesThreshold.HasValue && plan.TotalBytes > confirmLargeBytesThreshold.Value)
+            {
+                var confirm = MessageBox.Show(
+                    this,
+                    $"Selected items total {DeviceManager.FormatBytes((long)plan.TotalBytes)}.\n\nCopying to the Windows Clipboard stages files in temporary storage on your system drive first. Continue?\n\n(Tip: Use 'Export Selected...' to copy directly to any drive without temporary staging.)",
+                    "Large Clipboard Copy",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.No);
+
+                if (confirm != MessageBoxResult.Yes)
+                {
+                    TxtStatus.Text = "Clipboard copy cancelled.";
+                    return null;
+                }
             }
 
             PbExport.IsIndeterminate = plan.TotalBytes == 0 && plan.Entries.Count == 0;
@@ -1774,37 +1949,28 @@ public partial class MainWindow : Window
                     ? p.CopiedBytes * 100.0 / p.TotalBytes
                     : p.ProcessedEntries * 100.0 / Math.Max(1, p.TotalEntries);
                 PbExport.Value = Math.Min(100.0, pct);
-                TxtStatus.Text = $"Extracting ({p.ProcessedEntries}/{p.TotalEntries}): {p.CurrentName}";
+                TxtStatus.Text = $"{actionVerb} ({p.ProcessedEntries}/{p.TotalEntries}): {p.CurrentName}";
             });
 
             await Task.Run(() =>
             {
                 using var lease = session.AcquireLease();
-                session.FileSystem.ExtractTransferPlan(plan, folderDialog.FolderName, progress, cts.Token);
+                session.FileSystem.ExtractTransferPlan(plan, destinationFolder, progress, cts.Token);
             }, cts.Token);
 
             PbExport.Value = 100;
-            string resultLocation = items.Count == 1
-                ? Path.Combine(folderDialog.FolderName, plan.Entries[0].RelativePath)
-                : folderDialog.FolderName;
-
-            string skippedNote = plan.SkippedItems.Count > 0
-                ? $"\n\nSkipped {plan.SkippedItems.Count} unsupported/special item(s)."
-                : string.Empty;
-
-            MessageBox.Show($"Successfully extracted {DescribeTransferPlan(plan)} to:\n{resultLocation}{skippedNote}", "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-            TxtStatus.Text = plan.SkippedItems.Count > 0
-                ? $"Extraction finished ({plan.SkippedItems.Count} item(s) skipped)."
-                : "Extraction finished successfully.";
+            return plan;
         }
         catch (OperationCanceledException)
         {
-            TxtStatus.Text = "Export cancelled.";
+            TxtStatus.Text = $"{actionVerb} cancelled.";
+            return null;
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Export error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            TxtStatus.Text = $"Extraction failed: {ex.Message}";
+            MessageBox.Show($"Transfer error: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            TxtStatus.Text = $"{actionVerb} failed: {ex.Message}";
+            return null;
         }
         finally
         {
