@@ -24,6 +24,9 @@ public partial class MainWindow : Window
     private Ext4FileSystem? ActiveFileSystem => _activePartitionSession?.FileSystem;
 
     private List<Ext4Item> _currentFolderItems = new();
+    private IReadOnlyList<Ext4Item>? _activeSearchOverride;
+    private Ext4SortColumn _sortColumn = Ext4SortColumn.Name;
+    private bool _sortAscending = true;
     private string _currentDirectoryPath = "/";
     private CancellationTokenSource? _searchCts;
     private Ext4Item? _selectedItem;
@@ -96,11 +99,116 @@ public partial class MainWindow : Window
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
-        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
-            (e.Key == Key.D0 || e.Key == Key.NumPad0))
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
-            ResetWindowLayout();
+            if (e.Key == Key.D0 || e.Key == Key.NumPad0)
+            {
+                ResetWindowLayout();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.L)
+            {
+                EnterPathEditMode();
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void BtnEditPath_Click(object sender, RoutedEventArgs e)
+    {
+        EnterPathEditMode();
+    }
+
+    private void BreadcrumbScroll_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Only switch to edit mode when clicking empty area beyond breadcrumb buttons
+        if (FindAncestor<Button>(e.OriginalSource as DependencyObject) == null && ActiveFileSystem != null)
+        {
+            EnterPathEditMode();
             e.Handled = true;
+        }
+    }
+
+    private void EnterPathEditMode()
+    {
+        if (ActiveFileSystem == null) return;
+        TxtPathInput.Text = _currentDirectoryPath;
+        BreadcrumbScroll.Visibility = Visibility.Collapsed;
+        TxtPathInput.Visibility = Visibility.Visible;
+        TxtPathInput.Focus();
+        TxtPathInput.SelectAll();
+    }
+
+    private void ExitPathEditMode()
+    {
+        TxtPathInput.Visibility = Visibility.Collapsed;
+        BreadcrumbScroll.Visibility = Visibility.Visible;
+    }
+
+    private void TxtPathInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            NavigateToEnteredPath(TxtPathInput.Text);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ExitPathEditMode();
+            e.Handled = true;
+        }
+    }
+
+    private void TxtPathInput_LostFocus(object sender, RoutedEventArgs e)
+    {
+        ExitPathEditMode();
+    }
+
+    private void NavigateToEnteredPath(string rawPath)
+    {
+        if (ActiveFileSystem == null) return;
+
+        string normalized = Ext4ItemSorter.NormalizeLinuxPath(rawPath);
+        try
+        {
+            var inode = ActiveFileSystem.ResolvePath(normalized);
+            if (inode == null)
+            {
+                TxtStatus.Text = $"Path not found: {normalized}";
+                TxtPathInput.SelectAll();
+                return;
+            }
+
+            if (inode.IsDirectory)
+            {
+                ExitPathEditMode();
+                LoadDirectory(normalized);
+                TxtStatus.Text = $"Opened {normalized}";
+                return;
+            }
+
+            int lastSlash = normalized.LastIndexOf('/');
+            string parentDir = lastSlash > 0 ? normalized[..lastSlash] : "/";
+            string targetName = normalized[(lastSlash + 1)..];
+
+            ExitPathEditMode();
+            LoadDirectory(parentDir);
+
+            if (LstFiles.ItemsSource is IEnumerable<DisplayFileItem> displayed)
+            {
+                var match = displayed.FirstOrDefault(d => string.Equals(d.SourceItem.Name, targetName, StringComparison.Ordinal));
+                if (match != null)
+                {
+                    LstFiles.SelectedItem = match;
+                    LstFiles.ScrollIntoView(match);
+                    LstFiles.Focus();
+                }
+            }
+            TxtStatus.Text = $"Navigated to {normalized}";
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"Navigation error for '{normalized}': {ex.Message}";
         }
     }
 
@@ -690,8 +798,55 @@ public partial class MainWindow : Window
         };
     }
 
+    private void LstFiles_ColumnHeaderClick(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not GridViewColumnHeader header || header.Tag is not string colKey)
+        {
+            return;
+        }
+
+        if (!Enum.TryParse<Ext4SortColumn>(colKey, out var clickedColumn))
+        {
+            return;
+        }
+
+        if (_sortColumn == clickedColumn)
+        {
+            _sortAscending = !_sortAscending;
+        }
+        else
+        {
+            _sortColumn = clickedColumn;
+            _sortAscending = clickedColumn != Ext4SortColumn.Size && clickedColumn != Ext4SortColumn.Modified;
+        }
+
+        UpdateColumnHeaderSortIndicators();
+        ApplyFilter(_activeSearchOverride);
+    }
+
+    private void UpdateColumnHeaderSortIndicators()
+    {
+        var headers = new (GridViewColumnHeader Header, Ext4SortColumn Column, string Label)[]
+        {
+            (ColHdrName, Ext4SortColumn.Name, "Name"),
+            (ColHdrSize, Ext4SortColumn.Size, "Size"),
+            (ColHdrPermissions, Ext4SortColumn.Permissions, "Permissions"),
+            (ColHdrModified, Ext4SortColumn.Modified, "Modified"),
+            (ColHdrType, Ext4SortColumn.Type, "Type")
+        };
+
+        foreach (var (header, col, label) in headers)
+        {
+            header.Content = col == _sortColumn
+                ? $"{label} {(_sortAscending ? "▲" : "▼")}"
+                : label;
+        }
+    }
+
     private void ApplyFilter(IReadOnlyList<Ext4Item>? overrideItems = null)
     {
+        _activeSearchOverride = overrideItems;
+
         IEnumerable<Ext4Item> source;
         if (overrideItems != null)
         {
@@ -705,7 +860,9 @@ public partial class MainWindow : Window
                 : _currentFolderItems.Where(i => i.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
 
-        var displayItems = source.Select(i => new DisplayFileItem
+        var sorted = Ext4ItemSorter.Sort(source, _sortColumn, _sortAscending);
+
+        var displayItems = sorted.Select(i => new DisplayFileItem
         {
             Name = GetFileIcon(i) + i.Name,
             FormattedSize = i.FormattedSize,

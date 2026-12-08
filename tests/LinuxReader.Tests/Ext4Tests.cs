@@ -314,4 +314,70 @@ public class Ext4Tests
             if (File.Exists(tempPath)) File.Delete(tempPath);
         }
     }
+
+    [Fact]
+    public void Ext4ItemSorter_SortsColumnsCorrectly_AndNormalizesPaths()
+    {
+        var dirItem = new Ext4Item
+        {
+            Name = "zebra_dir",
+            FullPath = "/zebra_dir",
+            InodeNumber = 10,
+            Inode = new Ext4Inode
+            {
+                InodeNumber = 10,
+                Mode = (ushort)(Ext4Inode.S_IFDIR | 0x01ED),
+                Size = 4096,
+                ModificationTime = DateTimeOffset.FromUnixTimeSeconds(1000)
+            }
+        };
+
+        var smallOld = new Ext4Item
+        {
+            Name = "b.txt",
+            FullPath = "/b.txt",
+            InodeNumber = 11,
+            Inode = new Ext4Inode
+            {
+                InodeNumber = 11,
+                Mode = (ushort)(Ext4Inode.S_IFREG | 0x01A4),
+                Size = 50,
+                ModificationTime = DateTimeOffset.FromUnixTimeSeconds(2000)
+            }
+        };
+
+        var largeNew = new Ext4Item
+        {
+            Name = "a.bin",
+            FullPath = "/a.bin",
+            InodeNumber = 12,
+            Inode = new Ext4Inode
+            {
+                InodeNumber = 12,
+                Mode = (ushort)(Ext4Inode.S_IFREG | 0x01FF),
+                Size = 5000,
+                ModificationTime = DateTimeOffset.FromUnixTimeSeconds(3000)
+            }
+        };
+
+        var items = new[] { smallOld, largeNew, dirItem };
+
+        // Directories always stay first regardless of sort direction
+        var bySizeDesc = Ext4ItemSorter.Sort(items, Ext4SortColumn.Size, ascending: false);
+        Assert.Equal(new[] { "zebra_dir", "a.bin", "b.txt" }, bySizeDesc.Select(i => i.Name));
+
+        var bySizeAsc = Ext4ItemSorter.Sort(items, Ext4SortColumn.Size, ascending: true);
+        Assert.Equal(new[] { "zebra_dir", "b.txt", "a.bin" }, bySizeAsc.Select(i => i.Name));
+
+        var byNameAsc = Ext4ItemSorter.Sort(items, Ext4SortColumn.Name, ascending: true);
+        Assert.Equal(new[] { "zebra_dir", "a.bin", "b.txt" }, byNameAsc.Select(i => i.Name));
+
+        var byModifiedDesc = Ext4ItemSorter.Sort(items, Ext4SortColumn.Modified, ascending: false);
+        Assert.Equal(new[] { "zebra_dir", "a.bin", "b.txt" }, byModifiedDesc.Select(i => i.Name));
+
+        Assert.Equal("/", Ext4ItemSorter.NormalizeLinuxPath(""));
+        Assert.Equal("/", Ext4ItemSorter.NormalizeLinuxPath("///"));
+        Assert.Equal("/etc/nginx", Ext4ItemSorter.NormalizeLinuxPath(@" \etc\./nginx\sub\..\ "));
+        Assert.Equal("/var/log", Ext4ItemSorter.NormalizeLinuxPath("var/log/"));
+    }
 }

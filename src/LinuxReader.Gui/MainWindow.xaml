@@ -174,13 +174,28 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- Clickable Interactive Breadcrumbs -->
+                        <!-- Clickable Interactive Breadcrumbs & Editable Path Bar (Ctrl+L) -->
                         <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="4" Padding="6,3" Margin="0,0,8,0">
-                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                <StackPanel x:Name="PanelBreadcrumbs" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="📁 /" Padding="4,2" Background="Transparent" BorderThickness="0" Cursor="Hand" FontWeight="SemiBold" Foreground="#1E293B"/>
-                                </StackPanel>
-                            </ScrollViewer>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ScrollViewer x:Name="BreadcrumbScroll" Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                              MouseLeftButtonDown="BreadcrumbScroll_MouseLeftButtonDown" Background="Transparent"
+                                              ToolTip="Click empty area or press Ctrl+L to type a Linux path">
+                                    <StackPanel x:Name="PanelBreadcrumbs" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="📁 /" Padding="4,2" Background="Transparent" BorderThickness="0" Cursor="Hand" FontWeight="SemiBold" Foreground="#1E293B"/>
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <TextBox x:Name="TxtPathInput" Grid.Column="0" Visibility="Collapsed"
+                                         Background="White" BorderThickness="0" Padding="4,2" VerticalContentAlignment="Center"
+                                         FontFamily="Consolas" FontSize="12"
+                                         KeyDown="TxtPathInput_KeyDown" LostFocus="TxtPathInput_LostFocus"/>
+                                <Button x:Name="BtnEditPath" Grid.Column="1" Content="✏️" Click="BtnEditPath_Click"
+                                        Padding="4,1" Margin="4,0,0,0" Background="Transparent" BorderThickness="0"
+                                        Cursor="Hand" FontSize="11" ToolTip="Edit Linux path directly (Ctrl+L)"/>
+                            </Grid>
                         </Border>
 
                         <TextBox x:Name="TxtSearch" Grid.Column="1" TextChanged="TxtSearch_TextChanged" 
@@ -200,6 +215,7 @@
                               PreviewMouseMove="LstFiles_PreviewMouseMove"
                               PreviewMouseLeftButtonUp="LstFiles_PreviewMouseLeftButtonUp"
                               LostMouseCapture="LstFiles_LostMouseCapture"
+                              GridViewColumnHeader.Click="LstFiles_ColumnHeaderClick"
                               BorderThickness="0">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
@@ -219,11 +235,21 @@
                         </ListView.ContextMenu>
                         <ListView.View>
                             <GridView>
-                                <GridViewColumn Header="Name" Width="230" DisplayMemberBinding="{Binding Name}"/>
-                                <GridViewColumn Header="Size" Width="90" DisplayMemberBinding="{Binding FormattedSize}"/>
-                                <GridViewColumn Header="Permissions" Width="100" DisplayMemberBinding="{Binding Permissions}"/>
-                                <GridViewColumn Header="Modified" Width="140" DisplayMemberBinding="{Binding ModifiedFormatted}"/>
-                                <GridViewColumn Header="Type" Width="90" DisplayMemberBinding="{Binding FileTypeName}"/>
+                                <GridViewColumn Width="230" DisplayMemberBinding="{Binding Name}">
+                                    <GridViewColumnHeader x:Name="ColHdrName" Tag="Name" Content="Name ▲"/>
+                                </GridViewColumn>
+                                <GridViewColumn Width="90" DisplayMemberBinding="{Binding FormattedSize}">
+                                    <GridViewColumnHeader x:Name="ColHdrSize" Tag="Size" Content="Size"/>
+                                </GridViewColumn>
+                                <GridViewColumn Width="100" DisplayMemberBinding="{Binding Permissions}">
+                                    <GridViewColumnHeader x:Name="ColHdrPermissions" Tag="Permissions" Content="Permissions"/>
+                                </GridViewColumn>
+                                <GridViewColumn Width="140" DisplayMemberBinding="{Binding ModifiedFormatted}">
+                                    <GridViewColumnHeader x:Name="ColHdrModified" Tag="Modified" Content="Modified"/>
+                                </GridViewColumn>
+                                <GridViewColumn Width="90" DisplayMemberBinding="{Binding FileTypeName}">
+                                    <GridViewColumnHeader x:Name="ColHdrType" Tag="Type" Content="Type"/>
+                                </GridViewColumn>
                             </GridView>
                         </ListView.View>
                     </ListView>
