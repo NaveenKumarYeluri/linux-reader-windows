@@ -22,7 +22,7 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Publish GUI Application (Single-File Standalone win-x64)
+      - name: Publish GUI Application (Portable Self-Contained / No .NET Required)
         run: |
           dotnet publish src/LinuxReader.Gui/LinuxReader.Gui.csproj `
             --configuration Release `
@@ -30,9 +30,21 @@ jobs:
             --self-contained true `
             /p:PublishSingleFile=true `
             /p:IncludeNativeLibrariesForSelfExtract=true `
+            /p:IncludeAllContentForSelfExtract=true `
             --output ./artifacts/gui-win-x64
 
-      - name: Publish CLI Application (Single-File Standalone win-x64)
+      - name: Publish GUI Application (Portable Framework-Dependent / Requires .NET 11 Desktop Runtime)
+        run: |
+          dotnet publish src/LinuxReader.Gui/LinuxReader.Gui.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained false `
+            /p:PublishSingleFile=true `
+            /p:IncludeNativeLibrariesForSelfExtract=false `
+            /p:IncludeAllContentForSelfExtract=false `
+            --output ./artifacts/gui-fx-win-x64
+
+      - name: Publish CLI Application (Portable Self-Contained / No .NET Required)
         run: |
           dotnet publish src/LinuxReader.Cli/LinuxReader.Cli.csproj `
             --configuration Release `
@@ -42,12 +54,24 @@ jobs:
             /p:IncludeNativeLibrariesForSelfExtract=true `
             --output ./artifacts/cli-win-x64
 
+      - name: Publish CLI Application (Portable Framework-Dependent / Requires .NET 11 Runtime)
+        run: |
+          dotnet publish src/LinuxReader.Cli/LinuxReader.Cli.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained false `
+            /p:PublishSingleFile=true `
+            /p:IncludeNativeLibrariesForSelfExtract=false `
+            --output ./artifacts/cli-fx-win-x64
+
       - name: Package ZIP Archives
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path ./dist
-          Compress-Archive -Force -Path ./artifacts/gui-win-x64/LinuxReader.exe -DestinationPath ./dist/LinuxReader-GUI-win-x64.zip
-          Compress-Archive -Force -Path ./artifacts/cli-win-x64/linux-reader-cli.exe -DestinationPath ./dist/LinuxReader-CLI-win-x64.zip
+          Compress-Archive -Force -Path ./artifacts/gui-win-x64/LinuxReader.exe -DestinationPath ./dist/LinuxReader-GUI-win-x64-Portable-SelfContained-NoDotNet.zip
+          Compress-Archive -Force -Path ./artifacts/gui-fx-win-x64/LinuxReader.exe -DestinationPath ./dist/LinuxReader-GUI-win-x64-Portable-RequiresDotNet11.zip
+          Compress-Archive -Force -Path ./artifacts/cli-win-x64/linux-reader-cli.exe -DestinationPath ./dist/LinuxReader-CLI-win-x64-Portable-SelfContained-NoDotNet.zip
+          Compress-Archive -Force -Path ./artifacts/cli-fx-win-x64/linux-reader-cli.exe -DestinationPath ./dist/LinuxReader-CLI-win-x64-Portable-RequiresDotNet11.zip
 
       - name: Install Inno Setup
         continue-on-error: true
