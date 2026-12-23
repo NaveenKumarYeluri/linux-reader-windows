@@ -13,6 +13,7 @@ using System.Windows.Media.Media3D;
 using LinuxReader.Core.Ext4;
 using LinuxReader.Core.IO;
 using LinuxReader.Core.Partitions;
+using LinuxReader.Core.Settings;
 using LinuxReader.Core.Versioning;
 using LinuxReader.Gui.DragDrop;
 using Microsoft.Win32;
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _exportCts;
     private CancellationTokenSource? _hashCts;
     private ReleaseUpdateInfo? _latestUpdateInfo;
+    private readonly UserBookmarksState _bookmarks = UserBookmarksStore.Load();
     private Ext4Item? _selectedItem;
     private string? _cachedTextPreview;
     private string? _cachedHexPreview;
@@ -534,6 +536,12 @@ public partial class MainWindow : Window
             var partitions = PartitionScanner.Scan(probeStream);
             var sourceList = new List<SourceItem>();
 
+            if (isImage && partitions.Count > 0)
+            {
+                _bookmarks.AddRecentImage(sourcePath);
+                SaveBookmarksSafe();
+            }
+
             if (partitions.Count == 0)
             {
                 MessageBox.Show("No GPT, MBR, or Ext4 partitions found on the selected target.", "Notice", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -763,6 +771,7 @@ public partial class MainWindow : Window
             CancelPendingSearch();
             _currentDirectoryPath = string.IsNullOrWhiteSpace(path) ? "/" : path;
             UpdateBreadcrumbs(_currentDirectoryPath);
+            UpdatePinButtonUI();
             _currentFolderItems = ActiveFileSystem.ListDirectory(_currentDirectoryPath);
 
             RefreshFileListing();
@@ -1643,6 +1652,101 @@ public partial class MainWindow : Window
                 BtnComputeHash.IsEnabled = _selectedItem is { IsRegularFile: true } && ActiveFileSystem != null;
             }
         }
+    }
+
+    private void UpdatePinButtonUI()
+    {
+        bool pinned = _bookmarks.IsPinned(_currentDirectoryPath);
+        BtnTogglePin.Content = pinned ? "★" : "☆";
+        BtnTogglePin.Foreground = new SolidColorBrush(pinned ? Color.FromRgb(217, 119, 6) : Color.FromRgb(100, 116, 139));
+        BtnTogglePin.ToolTip = pinned
+            ? $"Unpin '{_currentDirectoryPath}'"
+            : $"Pin '{_currentDirectoryPath}' to Bookmarks";
+    }
+
+    private void SaveBookmarksSafe()
+    {
+        try
+        {
+            UserBookmarksStore.Save(_bookmarks);
+        }
+        catch
+        {
+            // Non-fatal persistence failure.
+        }
+    }
+
+    private void BtnTogglePin_Click(object sender, RoutedEventArgs e)
+    {
+        bool pinned = _bookmarks.TogglePinnedPath(_currentDirectoryPath);
+        SaveBookmarksSafe();
+        UpdatePinButtonUI();
+        TxtStatus.Text = pinned
+            ? $"Pinned '{_currentDirectoryPath}' to Bookmarks."
+            : $"Removed '{_currentDirectoryPath}' from Bookmarks.";
+    }
+
+    private void BtnBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+
+        var pinnedHeader = new MenuItem { Header = "Pinned Linux Folders", IsEnabled = false, FontWeight = FontWeights.SemiBold };
+        menu.Items.Add(pinnedHeader);
+        if (_bookmarks.PinnedPaths.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "(none pinned yet)", IsEnabled = false });
+        }
+        else
+        {
+            foreach (string pinnedPath in _bookmarks.PinnedPaths.ToList())
+            {
+                string targetPath = pinnedPath;
+                var item = new MenuItem
+                {
+                    Header = $"📁 {targetPath}",
+                    IsEnabled = ActiveFileSystem != null
+                };
+                item.Click += (_, _) => NavigateToEnteredPath(targetPath);
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = "Recent Disk Images", IsEnabled = false, FontWeight = FontWeights.SemiBold });
+
+        if (_bookmarks.RecentImages.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "(no recent images)", IsEnabled = false });
+        }
+        else
+        {
+            foreach (string imgPath in _bookmarks.RecentImages.ToList())
+            {
+                string targetImg = imgPath;
+                bool exists = File.Exists(targetImg);
+                var item = new MenuItem
+                {
+                    Header = exists ? $"💿 {Path.GetFileName(targetImg)}" : $"⚠ {Path.GetFileName(targetImg)} (missing)",
+                    ToolTip = targetImg,
+                    IsEnabled = exists
+                };
+                item.Click += (_, _) => LoadDiskSource(targetImg, isImage: true);
+                menu.Items.Add(item);
+            }
+
+            menu.Items.Add(new Separator());
+            var clearRecent = new MenuItem { Header = "Clear Recent Images" };
+            clearRecent.Click += (_, _) =>
+            {
+                _bookmarks.RecentImages.Clear();
+                SaveBookmarksSafe();
+                TxtStatus.Text = "Cleared recent disk images list.";
+            };
+            menu.Items.Add(clearRecent);
+        }
+
+        menu.PlacementTarget = BtnBookmarks;
+        menu.IsOpen = true;
     }
 
     private void BtnCopyPath_Click(object sender, RoutedEventArgs e)
