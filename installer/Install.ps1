@@ -16,8 +16,8 @@ Write-Host "======================================================" -ForegroundC
 
 # 1. Paths
 $repoRoot = Resolve-Path "$PSScriptRoot\.."
-$guiPublish = "$repoRoot\src\LinuxReader.Gui\bin\Release\net8.0-windows\win-x64\publish"
-$cliPublish = "$repoRoot\src\LinuxReader.Cli\bin\Release\net8.0\win-x64\publish"
+$guiPublish = "$repoRoot\src\LinuxReader.Gui\bin\Release\net11.0-windows\win-x64\publish"
+$cliPublish = "$repoRoot\src\LinuxReader.Cli\bin\Release\net11.0\win-x64\publish"
 $iconSource = "$repoRoot\src\LinuxReader.Gui\Assets\app.ico"
 
 # Build & publish if binaries do not exist

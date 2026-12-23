@@ -80,7 +80,7 @@
                 <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TxtValPrivilege" Text="Standard User" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
 
                 <TextBlock Grid.Row="3" Grid.Column="0" Text=".NET Runtime" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
-                <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtValRuntime" Text=".NET 8.0" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
+                <TextBlock Grid.Row="3" Grid.Column="1" x:Name="TxtValRuntime" Text=".NET 11.0" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>
 
                 <TextBlock Grid.Row="4" Grid.Column="0" Text="Window Layout" Foreground="#64748B" FontSize="12" Margin="0,0,0,7"/>
                 <TextBlock Grid.Row="4" Grid.Column="1" x:Name="TxtValWindowSize" Text="1065 × 605 px" Foreground="#0F172A" FontSize="12" Margin="0,0,0,7"/>

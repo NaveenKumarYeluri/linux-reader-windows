@@ -147,7 +147,13 @@ LinuxReader.sln
 
 ### Prerequisites
 - Windows 10 or 11
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- **Running apps**: [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0) (not required for self-contained portable `.exe` releases).
+- **Building**: Builds and releases run primarily on **GitHub Actions** (`windows-latest` with `.NET 11.0.x` SDK). For local verification without installing a global SDK, download a portable SDK into `%TEMP%`:
+  ```powershell
+  Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:TEMP\dotnet-install.ps1"
+  & "$env:TEMP\dotnet-install.ps1" -Channel 11.0 -InstallDir "$env:TEMP\dotnet11" -NoPath
+  $env:PATH = "$env:TEMP\dotnet11;$env:PATH"
+  ```
 
 ### Commands
 ```powershell
