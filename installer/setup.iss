@@ -4,6 +4,15 @@
 #define MyAppPublisher "Naveen Kumar Yeluri & Antigravity"
 #define MyAppURL "https://github.com/NaveenKumarYeluri/linux-reader-windows"
 #define MyAppExeName "LinuxReader.exe"
+#ifndef MyGuiSource
+  #define MyGuiSource "..\artifacts\gui-win-x64\LinuxReader.exe"
+#endif
+#ifndef MyCliSource
+  #define MyCliSource "..\artifacts\cli-win-x64\linux-reader-cli.exe"
+#endif
+#ifndef MyOutputBaseFilename
+  #define MyOutputBaseFilename "LinuxReader-Setup-win-x64-Installer-SelfContained-NoDotNet"
+#endif
 
 [Setup]
 AppId={{5D8A3A81-3E2A-4C2E-8E82-9D1D4A526543}
@@ -17,7 +26,7 @@ DefaultDirName={autopf}\Linux File Reader
 DefaultGroupName=Linux File Reader
 AllowNoIcons=yes
 OutputDir=..\dist
-OutputBaseFilename=LinuxReader-Setup-win-x64-Installer-SelfContained-NoDotNet
+OutputBaseFilename={#MyOutputBaseFilename}
 SetupIconFile=setup.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -31,8 +40,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "..\artifacts\gui-win-x64\LinuxReader.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\artifacts\cli-win-x64\linux-reader-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyGuiSource}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyCliSource}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "setup.ico"; DestDir: "{app}"; DestName: "app.ico"; Flags: ignoreversion
 
 [Icons]

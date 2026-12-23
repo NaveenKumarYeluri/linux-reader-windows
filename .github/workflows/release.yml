@@ -91,9 +91,10 @@ jobs:
 
           $iscc = $isccCandidates | Select-Object -First 1
           if ($iscc) {
-            Write-Host "Compiling Inno Setup Windows Installer using: $iscc"
+            Write-Host "Compiling Inno Setup Windows Installers using: $iscc"
             Push-Location installer
             & $iscc setup.iss
+            & $iscc /DMyGuiSource="..\artifacts\gui-fx-win-x64\LinuxReader.exe" /DMyCliSource="..\artifacts\cli-fx-win-x64\linux-reader-cli.exe" /DMyOutputBaseFilename="LinuxReader-Setup-win-x64-Installer-RequiresDotNet11" setup.iss
             Pop-Location
           } else {
             Write-Warning "ISCC not found, skipping installer compilation."
