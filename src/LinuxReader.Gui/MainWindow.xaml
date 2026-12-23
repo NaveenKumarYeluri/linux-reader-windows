@@ -235,6 +235,7 @@
                                 <MenuItem x:Name="CtxOpenDefault" Header="🚀 Open with Windows Default App" Click="CtxOpenDefault_Click"/>
                                 <MenuItem x:Name="CtxCopyToWindows" Header="📎 Copy File(s) for Windows Paste (Ctrl+C)" Click="CtxCopyToWindows_Click"/>
                                 <MenuItem x:Name="CtxExport" Header="💾 Export to Windows Folder..." Click="BtnExport_Click"/>
+                                <MenuItem x:Name="CtxExportZip" Header="📦 Export as ZIP Archive..." Click="CtxExportZip_Click"/>
                                 <Separator/>
                                 <MenuItem x:Name="CtxCopyPath" Header="📋 Copy Linux Path" Click="CtxCopyPath_Click"/>
                                 <MenuItem x:Name="CtxCopyContent" Header="📄 Copy File Content" Click="CtxCopyContent_Click"/>

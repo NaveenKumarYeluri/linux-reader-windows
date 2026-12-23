@@ -1749,6 +1749,77 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
+    private async void CtxExportZip_Click(object sender, RoutedEventArgs e)
+    {
+        var fs = ActiveFileSystem;
+        if (fs == null)
+            return;
+
+        var items = GetSelectedItemsForTransfer();
+        if (items.Count == 0)
+            return;
+
+        string defaultName = items.Count == 1
+            ? $"{Ext4TransferPlan.SanitizeWindowsName(items[0].Name)}.zip"
+            : "linux-export.zip";
+
+        var saveDialog = new SaveFileDialog
+        {
+            Title = "Export Selected Linux Items as ZIP Archive",
+            Filter = "ZIP Archive (*.zip)|*.zip",
+            FileName = defaultName
+        };
+
+        if (saveDialog.ShowDialog() != true)
+            return;
+
+        string zipPath = saveDialog.FileName;
+        var cts = new CancellationTokenSource();
+        _exportCts?.Cancel();
+        _exportCts?.Dispose();
+        _exportCts = cts;
+
+        PbExport.Value = 0;
+        PbExport.Visibility = Visibility.Visible;
+        BtnCancelExport.Visibility = Visibility.Visible;
+        TxtStatus.Text = $"Building ZIP archive '{Path.GetFileName(zipPath)}'...";
+
+        try
+        {
+            var plan = await Task.Run(() => Ext4TransferPlan.Build(fs, items, fs.Superblock.VolumeName), cts.Token);
+            var progress = new Progress<Ext4TransferProgress>(p =>
+            {
+                double pct = p.TotalBytes > 0
+                    ? Math.Min(100.0, p.CopiedBytes * 100.0 / p.TotalBytes)
+                    : (p.TotalEntries > 0 ? p.ProcessedEntries * 100.0 / p.TotalEntries : 0);
+                PbExport.Value = pct;
+                TxtStatus.Text = $"Zipping ({p.ProcessedEntries}/{p.TotalEntries}): {p.CurrentName}";
+            });
+
+            await Task.Run(() => fs.ExtractTransferPlanToZip(plan, zipPath, progress, cts.Token), cts.Token);
+            PbExport.Value = 100;
+            TxtStatus.Text = $"Exported {plan.FileCount} file(s) and {plan.DirectoryCount} folder(s) to '{zipPath}'.";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatus.Text = "ZIP export canceled. Partial archive removed.";
+        }
+        catch (Exception ex)
+        {
+            TxtStatus.Text = $"ZIP export failed: {ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_exportCts, cts))
+            {
+                PbExport.Visibility = Visibility.Collapsed;
+                BtnCancelExport.Visibility = Visibility.Collapsed;
+                _exportCts.Dispose();
+                _exportCts = null;
+            }
+        }
+    }
+
     private void BtnCopyPath_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedItem != null)

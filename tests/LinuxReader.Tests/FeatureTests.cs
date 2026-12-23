@@ -50,4 +50,41 @@ public class FeatureTests
             if (File.Exists(tempPath)) File.Delete(tempPath);
         }
     }
+
+    [Fact]
+    public void ExtractTransferPlanToZip_CreatesValidArchive_AndCleansUpOnCancel()
+    {
+        string tempImg = Path.Combine(Path.GetTempPath(), $"lr-zip-src-{Guid.NewGuid():N}.img");
+        string tempZip = Path.Combine(Path.GetTempPath(), $"lr-zip-out-{Guid.NewGuid():N}.zip");
+        string cancelZip = Path.Combine(Path.GetTempPath(), $"lr-zip-cancel-{Guid.NewGuid():N}.zip");
+        try
+        {
+            SampleImageGenerator.GenerateSampleDiskImage(tempImg);
+            using var disk = SafeDiskStream.OpenFileImage(tempImg);
+            var linuxPart = PartitionScanner.Scan(disk).First(p => p.IsLinux);
+            using var sub = new SubStream(disk, linuxPart.StartOffset, linuxPart.Length, leaveOpen: true);
+            using var fs = Ext4FileSystem.Open(sub);
+
+            var plan = Ext4TransferPlan.Build(fs, fs.ListDirectory("/"));
+            fs.ExtractTransferPlanToZip(plan, tempZip);
+
+            Assert.True(File.Exists(tempZip));
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(tempZip))
+            {
+                Assert.Contains(archive.Entries, e => e.FullName == "welcome.txt");
+                Assert.Contains(archive.Entries, e => e.FullName == "etc/config.json");
+            }
+
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() => fs.ExtractTransferPlanToZip(plan, cancelZip, cancellationToken: cts.Token));
+            Assert.False(File.Exists(cancelZip));
+        }
+        finally
+        {
+            if (File.Exists(tempImg)) File.Delete(tempImg);
+            if (File.Exists(tempZip)) File.Delete(tempZip);
+            if (File.Exists(cancelZip)) File.Delete(cancelZip);
+        }
+    }
 }

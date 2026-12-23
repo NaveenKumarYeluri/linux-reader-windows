@@ -469,6 +469,102 @@ public sealed class Ext4FileSystem : IDisposable
         }
     }
 
+    /// <summary>
+    /// Streams all entries in <paramref name="plan"/> directly into a ZIP archive without staging temporary files.
+    /// Removes the partial archive if canceled.
+    /// </summary>
+    public void ExtractTransferPlanToZip(
+        Ext4TransferPlan plan,
+        string destinationZipPath,
+        IProgress<Ext4TransferProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureNotDisposed();
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(destinationZipPath);
+
+        string? dir = Path.GetDirectoryName(destinationZipPath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            Directory.CreateDirectory(dir);
+
+        try
+        {
+            using var zipStream = new FileStream(destinationZipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var archive = new System.IO.Compression.ZipArchive(zipStream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false);
+
+            ulong completedFileBytes = 0;
+            int totalEntries = plan.Entries.Count;
+            byte[] buffer = new byte[64 * 1024];
+
+            for (int i = 0; i < totalEntries; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = plan.Entries[i];
+                string zipEntryName = entry.RelativePath.Replace('\\', '/');
+
+                if (entry.IsDirectory)
+                {
+                    if (!zipEntryName.EndsWith('/'))
+                        zipEntryName += "/";
+                    var dirEntry = archive.CreateEntry(zipEntryName);
+                    dirEntry.LastWriteTime = ClampZipTimestamp(entry.ModificationTime);
+                    progress?.Report(new Ext4TransferProgress(i + 1, totalEntries, completedFileBytes, plan.TotalBytes, entry.FileName));
+                }
+                else
+                {
+                    var fileEntry = archive.CreateEntry(zipEntryName, System.IO.Compression.CompressionLevel.Optimal);
+                    fileEntry.LastWriteTime = ClampZipTimestamp(entry.ModificationTime);
+
+                    ulong baseBytes = completedFileBytes;
+                    ulong lastReportedBytes = baseBytes;
+
+                    using (var sourceStream = OpenFile(entry.SourceItem.Inode))
+                    using (var entryStream = fileEntry.Open())
+                    {
+                        long copied = 0;
+                        int read;
+                        while ((read = sourceStream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            entryStream.Write(buffer, 0, read);
+                            copied += read;
+                            ulong current = baseBytes + (ulong)copied;
+                            if (progress != null && current - lastReportedBytes >= 256 * 1024)
+                            {
+                                lastReportedBytes = current;
+                                progress.Report(new Ext4TransferProgress(i + 1, totalEntries, current, plan.TotalBytes, entry.FileName));
+                            }
+                        }
+                    }
+
+                    completedFileBytes += entry.Size;
+                    progress?.Report(new Ext4TransferProgress(i + 1, totalEntries, completedFileBytes, plan.TotalBytes, entry.FileName));
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (File.Exists(destinationZipPath)) File.Delete(destinationZipPath);
+            }
+            catch
+            {
+                // Ignore cleanup failure
+            }
+            throw;
+        }
+    }
+
+    private static DateTimeOffset ClampZipTimestamp(DateTimeOffset value)
+    {
+        var min = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var max = new DateTimeOffset(2107, 12, 31, 23, 59, 58, TimeSpan.Zero);
+        if (value < min) return min;
+        if (value > max) return max;
+        return value;
+    }
+
     private sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);
