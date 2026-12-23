@@ -277,6 +277,9 @@
                         <TextBlock x:Name="TxtDetailSize" Text="" Foreground="#334155" FontSize="12"/>
                         <TextBlock x:Name="TxtDetailPerms" Text="" Foreground="#334155" FontSize="12"/>
                         <TextBlock x:Name="TxtDetailInode" Text="" Foreground="#334155" FontSize="12"/>
+                        <TextBox x:Name="TxtDetailHashes" Text="" Foreground="#0F172A" Background="#F8FAFC"
+                                 BorderBrush="#E2E8F0" BorderThickness="1" FontFamily="Consolas" FontSize="10.5"
+                                 IsReadOnly="True" TextWrapping="Wrap" Padding="6,4" Margin="0,6,0,0" Visibility="Collapsed"/>
                     </StackPanel>
 
                     <!-- Multi-Format Previewer (Text, Hex, Image) -->
@@ -327,6 +330,15 @@
 
                         <Button x:Name="BtnQuickExport" Content="⬇️ Export to Windows Folder" Click="BtnExport_Click"
                                 Padding="10,6" Background="#2563EB" Foreground="White" BorderThickness="0" Cursor="Hand" IsEnabled="False" Margin="0,0,0,6">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="4"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+
+                        <Button x:Name="BtnComputeHash" Content="#️⃣ Compute SHA-256 / MD5" Click="BtnComputeHash_Click"
+                                Padding="10,4" Background="#F1F5F9" Foreground="#334155" BorderBrush="#CBD5E1" BorderThickness="1" Cursor="Hand" IsEnabled="False" FontSize="11" Margin="0,0,0,6">
                             <Button.Resources>
                                 <Style TargetType="Border">
                                     <Setter Property="CornerRadius" Value="4"/>

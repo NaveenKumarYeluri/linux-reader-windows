@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private string _currentDirectoryPath = "/";
     private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _exportCts;
+    private CancellationTokenSource? _hashCts;
     private ReleaseUpdateInfo? _latestUpdateInfo;
     private Ext4Item? _selectedItem;
     private string? _cachedTextPreview;
@@ -1040,11 +1041,13 @@ public partial class MainWindow : Window
         TxtDetailSize.Text = $"Selected file size: {DeviceManager.FormatBytes((long)totalBytes)}";
         TxtDetailPerms.Text = string.Empty;
         TxtDetailInode.Text = string.Empty;
+        ResetHashDisplay();
         TxtPreview.Text = $"[{items.Count} items selected]\n\n• Drag and drop directly onto Windows Explorer or Desktop to copy.\n• Or click 'Export Selected...' to save to a Windows folder.";
 
         BtnExport.IsEnabled = true;
         BtnQuickExport.IsEnabled = true;
         BtnOpenWith.IsEnabled = false;
+        BtnComputeHash.IsEnabled = false;
         BtnCopyPath.IsEnabled = false;
 
         RbViewText.IsChecked = true;
@@ -1428,6 +1431,8 @@ public partial class MainWindow : Window
         TxtDetailSize.Text = $"Size: {item.FormattedSize} ({item.Size:N0} bytes)";
         TxtDetailPerms.Text = $"Permissions: {item.Permissions}";
         TxtDetailInode.Text = $"Inode: {item.InodeNumber}";
+        ResetHashDisplay();
+        BtnComputeHash.IsEnabled = item.IsRegularFile && ActiveFileSystem != null;
 
         if (item.IsSymlink && !string.IsNullOrEmpty(item.SymlinkTarget))
         {
@@ -1563,11 +1568,13 @@ public partial class MainWindow : Window
         TxtDetailSize.Text = string.Empty;
         TxtDetailPerms.Text = string.Empty;
         TxtDetailInode.Text = string.Empty;
+        ResetHashDisplay();
         TxtPreview.Text = "// File preview will appear here...";
 
         BtnExport.IsEnabled = false;
         BtnQuickExport.IsEnabled = false;
         BtnOpenWith.IsEnabled = false;
+        BtnComputeHash.IsEnabled = false;
         BtnCopyPath.IsEnabled = false;
 
         RbViewText.IsChecked = true;
@@ -1580,6 +1587,61 @@ public partial class MainWindow : Window
         if (_selectedItem != null)
         {
             OpenWithDefaultApp(_selectedItem);
+        }
+    }
+
+    private void ResetHashDisplay()
+    {
+        _hashCts?.Cancel();
+        _hashCts?.Dispose();
+        _hashCts = null;
+        TxtDetailHashes.Text = string.Empty;
+        TxtDetailHashes.Visibility = Visibility.Collapsed;
+        BtnComputeHash.Content = "#️⃣ Compute SHA-256 / MD5";
+    }
+
+    private async void BtnComputeHash_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _selectedItem;
+        var fs = ActiveFileSystem;
+        if (item == null || fs == null || item.IsDirectory)
+            return;
+
+        ResetHashDisplay();
+        var cts = new CancellationTokenSource();
+        _hashCts = cts;
+        BtnComputeHash.IsEnabled = false;
+        BtnComputeHash.Content = "Computing checksums...";
+        TxtStatus.Text = $"Computing SHA-256 / MD5 for '{item.Name}'...";
+
+        try
+        {
+            var result = await Task.Run(() => FileHashUtility.ComputeHashes(fs, item, cancellationToken: cts.Token), cts.Token);
+            if (!cts.IsCancellationRequested && ReferenceEquals(_selectedItem, item))
+            {
+                TxtDetailHashes.Text = $"SHA-256: {result.Sha256}\nMD5:     {result.Md5}";
+                TxtDetailHashes.Visibility = Visibility.Visible;
+                TxtStatus.Text = $"Computed checksums for '{item.Name}' ({DeviceManager.FormatBytes((long)result.BytesProcessed)}).";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Selection changed or canceled cleanly.
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested)
+            {
+                TxtStatus.Text = $"Hash error for '{item.Name}': {ex.Message}";
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_hashCts, cts))
+            {
+                BtnComputeHash.Content = "#️⃣ Compute SHA-256 / MD5";
+                BtnComputeHash.IsEnabled = _selectedItem is { IsRegularFile: true } && ActiveFileSystem != null;
+            }
         }
     }
 

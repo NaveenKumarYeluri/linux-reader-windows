@@ -28,6 +28,7 @@ public static class Program
                 "info" => ShowInfo(args),
                 "ls" or "list" => ListDirectory(args),
                 "cat" or "read" => CatFile(args),
+                "hash" or "checksum" => HashFile(args),
                 "extract" => ExtractItem(args),
                 "create-sample" or "create-test-image" => CreateSampleImage(args),
                 _ => UnknownCommand(command)
@@ -54,6 +55,7 @@ public static class Program
         Console.WriteLine("  info <disk-or-image> [partitionIdx] Inspects Ext4 superblock and metadata.");
         Console.WriteLine("  ls <disk-or-image> [partIdx] [path] Lists contents of a directory (e.g. /).");
         Console.WriteLine("  cat <disk-or-image> [partIdx] <path>Prints text file contents to stdout.");
+        Console.WriteLine("  hash <disk-or-image> [partIdx] <path> Computes SHA-256 and MD5 checksums.");
         Console.WriteLine("  extract <disk-or-image> [partIdx] <linuxPath> <destPath>");
         Console.WriteLine("                                      Extracts file or folder to Windows.");
         Console.WriteLine("  create-sample <outputPath>          Generates a sample GPT/Ext4 disk image.");
@@ -243,6 +245,48 @@ public static class Program
         string content = reader.ReadToEnd();
         Console.Write(content);
 
+        return 0;
+    }
+
+    private static int HashFile(string[] args)
+    {
+        if (args.Length < 3)
+        {
+            Console.Error.WriteLine("Usage: hash <disk-or-image> [partIdx] <linuxPath>");
+            return 1;
+        }
+
+        string source = args[1];
+        int partIndex = 1;
+        string linuxPath = args[2];
+        if (int.TryParse(args[2], out int p) && args.Length > 3)
+        {
+            partIndex = p;
+            linuxPath = args[3];
+        }
+
+        using var stream = OpenSourceStream(source);
+        using var partStream = GetPartitionStream(stream, partIndex);
+        using var fs = Ext4FileSystem.Open(partStream);
+
+        var inode = fs.ResolvePath(linuxPath);
+        if (inode == null)
+        {
+            Console.Error.WriteLine($"Path not found: {linuxPath}");
+            return 1;
+        }
+        if (inode.IsDirectory)
+        {
+            Console.Error.WriteLine($"Cannot compute hash for directory: {linuxPath}");
+            return 1;
+        }
+
+        using var fileStream = fs.OpenFile(inode);
+        var result = FileHashUtility.ComputeHashes(fileStream);
+        Console.WriteLine($"File:    {linuxPath}");
+        Console.WriteLine($"Bytes:   {result.BytesProcessed:N0}");
+        Console.WriteLine($"SHA-256: {result.Sha256}");
+        Console.WriteLine($"MD5:     {result.Md5}");
         return 0;
     }
 
