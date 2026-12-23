@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using System.Text.Json;
 using LinuxReader.Core.Ext4;
 using LinuxReader.Core.IO;
 using LinuxReader.Core.Partitions;
@@ -7,38 +8,50 @@ namespace LinuxReader.Cli;
 
 public static class Program
 {
+    private static readonly JsonSerializerOptions PrettyJsonOptions = new() { WriteIndented = true };
+
     public static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
 
-        if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+        bool jsonOutput = args.Any(a => string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase));
+        string[] cleanArgs = args.Where(a => !string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        if (cleanArgs.Length == 0 || cleanArgs[0] is "-h" or "--help" or "help")
         {
             PrintUsage();
             return 0;
         }
 
-        string command = args[0].ToLowerInvariant();
+        string command = cleanArgs[0].ToLowerInvariant();
 
         try
         {
             return command switch
             {
-                "list-drives" or "drives" => ListDrives(),
-                "list-partitions" or "partitions" => ListPartitions(args),
-                "info" => ShowInfo(args),
-                "ls" or "list" => ListDirectory(args),
-                "cat" or "read" => CatFile(args),
-                "hash" or "checksum" => HashFile(args),
-                "extract" => ExtractItem(args),
-                "create-sample" or "create-test-image" => CreateSampleImage(args),
+                "list-drives" or "drives" => ListDrives(jsonOutput),
+                "list-partitions" or "partitions" => ListPartitions(cleanArgs, jsonOutput),
+                "info" => ShowInfo(cleanArgs, jsonOutput),
+                "ls" or "list" => ListDirectory(cleanArgs, jsonOutput),
+                "cat" or "read" => CatFile(cleanArgs),
+                "hash" or "checksum" => HashFile(cleanArgs, jsonOutput),
+                "extract" => ExtractItem(cleanArgs),
+                "create-sample" or "create-test-image" => CreateSampleImage(cleanArgs),
                 _ => UnknownCommand(command)
             };
         }
         catch (Exception ex)
         {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.Error.WriteLine($"[Error]: {ex.Message}");
-            Console.ResetColor();
+            if (jsonOutput)
+            {
+                Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.Message }, PrettyJsonOptions));
+            }
+            else
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.Error.WriteLine($"[Error]: {ex.Message}");
+                Console.ResetColor();
+            }
             return 1;
         }
     }
@@ -60,6 +73,9 @@ public static class Program
         Console.WriteLine("                                      Extracts file or folder to Windows.");
         Console.WriteLine("  create-sample <outputPath>          Generates a sample GPT/Ext4 disk image.");
         Console.WriteLine();
+        Console.WriteLine("Options:");
+        Console.WriteLine("  --json                              Outputs structured JSON (list-drives, list-partitions, info, ls, hash).");
+        Console.WriteLine();
         Console.WriteLine("Examples:");
         Console.WriteLine("  LinuxReader.Cli list-drives");
         Console.WriteLine("  LinuxReader.Cli list-partitions \\\\.\\PhysicalDrive0");
@@ -69,10 +85,25 @@ public static class Program
         Console.WriteLine("===============================================================");
     }
 
-    private static int ListDrives()
+    private static int ListDrives(bool jsonOutput)
     {
-        Console.WriteLine("Scanning physical drives (GENERIC_READ mode)...");
         var drives = DeviceManager.GetPhysicalDrives();
+
+        if (jsonOutput)
+        {
+            WriteJson(drives.Select(d => new
+            {
+                d.Index,
+                d.DevicePath,
+                d.SizeBytes,
+                d.FormattedSize,
+                d.IsAccessible,
+                d.StatusMessage
+            }));
+            return 0;
+        }
+
+        Console.WriteLine("Scanning physical drives (GENERIC_READ mode)...");
 
         if (drives.Count == 0)
         {
@@ -96,7 +127,7 @@ public static class Program
         return 0;
     }
 
-    private static int ListPartitions(string[] args)
+    private static int ListPartitions(string[] args, bool jsonOutput)
     {
         if (args.Length < 2)
         {
@@ -107,6 +138,26 @@ public static class Program
         string source = args[1];
         using var stream = OpenSourceStream(source);
         var partitions = PartitionScanner.Scan(stream);
+
+        if (jsonOutput)
+        {
+            WriteJson(new
+            {
+                source,
+                partitions = partitions.Select(p => new
+                {
+                    p.PartitionIndex,
+                    p.Name,
+                    p.PartitionType,
+                    p.StartSector,
+                    p.StartOffset,
+                    p.Length,
+                    p.FormattedSize,
+                    p.IsLinux
+                })
+            });
+            return 0;
+        }
 
         Console.WriteLine($"Partitions for: {source}");
         Console.WriteLine($"Total Partitions: {partitions.Count}\n");
@@ -129,7 +180,7 @@ public static class Program
         return 0;
     }
 
-    private static int ShowInfo(string[] args)
+    private static int ShowInfo(string[] args, bool jsonOutput)
     {
         if (args.Length < 2)
         {
@@ -147,6 +198,28 @@ public static class Program
         {
             Console.Error.WriteLine("Partition does not contain a valid Ext2/Ext3/Ext4 superblock.");
             return 1;
+        }
+
+        if (jsonOutput)
+        {
+            WriteJson(new
+            {
+                source,
+                partitionIndex = partIndex,
+                volumeName = string.IsNullOrWhiteSpace(sb.VolumeName) ? null : sb.VolumeName,
+                uuid = sb.Uuid.ToString(),
+                sb.BlockSize,
+                sb.BlocksCount,
+                sb.InodesCount,
+                sb.BlocksPerGroup,
+                sb.InodesPerGroup,
+                sb.InodeSize,
+                sb.HasExtents,
+                sb.Is64Bit,
+                sb.HasFlexBg,
+                sb.LastMountedPath
+            });
+            return 0;
         }
 
         Console.WriteLine("==================================================");
@@ -169,7 +242,7 @@ public static class Program
         return 0;
     }
 
-    private static int ListDirectory(string[] args)
+    private static int ListDirectory(string[] args, bool jsonOutput)
     {
         if (args.Length < 2)
         {
@@ -199,6 +272,29 @@ public static class Program
         using var fs = Ext4FileSystem.Open(partStream);
 
         var items = fs.ListDirectory(path);
+
+        if (jsonOutput)
+        {
+            WriteJson(new
+            {
+                path,
+                count = items.Count,
+                items = items.Select(i => new
+                {
+                    i.Name,
+                    i.FullPath,
+                    i.InodeNumber,
+                    i.IsDirectory,
+                    i.IsSymlink,
+                    i.SymlinkTarget,
+                    i.Size,
+                    i.FormattedSize,
+                    i.Permissions,
+                    modified = i.ModifiedTime
+                })
+            });
+            return 0;
+        }
 
         Console.WriteLine($"Directory listing for: {path} ({items.Count} items)\n");
         Console.WriteLine($"{"Permissions",-12} {"Size",-12} {"Modified",-22} {"Name"}");
@@ -248,7 +344,7 @@ public static class Program
         return 0;
     }
 
-    private static int HashFile(string[] args)
+    private static int HashFile(string[] args, bool jsonOutput)
     {
         if (args.Length < 3)
         {
@@ -283,11 +379,29 @@ public static class Program
 
         using var fileStream = fs.OpenFile(inode);
         var result = FileHashUtility.ComputeHashes(fileStream);
+
+        if (jsonOutput)
+        {
+            WriteJson(new
+            {
+                path = linuxPath,
+                bytes = result.BytesProcessed,
+                sha256 = result.Sha256,
+                md5 = result.Md5
+            });
+            return 0;
+        }
+
         Console.WriteLine($"File:    {linuxPath}");
         Console.WriteLine($"Bytes:   {result.BytesProcessed:N0}");
         Console.WriteLine($"SHA-256: {result.Sha256}");
         Console.WriteLine($"MD5:     {result.Md5}");
         return 0;
+    }
+
+    private static void WriteJson(object payload)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(payload, PrettyJsonOptions));
     }
 
     private static int ExtractItem(string[] args)
