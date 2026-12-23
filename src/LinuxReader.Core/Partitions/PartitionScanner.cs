@@ -43,6 +43,20 @@ public static class PartitionScanner
                         });
                         continue;
                     }
+
+                    string? detectedFs = FilesystemSignatureDetector.Detect(stream, p.StartOffset);
+                    if (!string.IsNullOrEmpty(detectedFs))
+                    {
+                        bool isLinuxOther = detectedFs.StartsWith("Btrfs", StringComparison.Ordinal) ||
+                                            detectedFs.StartsWith("XFS", StringComparison.Ordinal) ||
+                                            detectedFs.StartsWith("LUKS", StringComparison.Ordinal);
+                        enriched.Add(p with
+                        {
+                            IsLinux = p.IsLinux || isLinuxOther,
+                            FileSystemType = detectedFs
+                        });
+                        continue;
+                    }
                 }
                 catch
                 {
