@@ -53,3 +53,4 @@ Compact orientation guide for AI coding agents. Keep changes minimal, strictly r
 6. **CI & Releases**:
    - `.github/workflows/ci.yml` — builds, tests, and publishes on `main`/`master` push & PR.
    - `.github/workflows/release.yml` — triggers on pushing tag `v*`; packages GUI/CLI zips, compiles Inno Setup installer, generates `SHA256SUMS.txt`, publishes GitHub Release.
+7. **.NET 11 WPF Single-File Gotcha**: Keep `<IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>` in `LinuxReader.Gui.csproj`; without it, `.NET 11` throws `BadImageFormatException` loading mixed-mode `DirectWriteForwarder.dll` on startup.
