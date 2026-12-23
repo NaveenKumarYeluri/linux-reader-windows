@@ -37,6 +37,7 @@ Many traditional Linux drivers for Windows (such as old kernel-mode Ext2Fsd driv
   - GUID Partition Table (**GPT**) with Linux partition GUID detection (`0FC63DAF-8483-4772-8E79-3D69D8477DE4`, `4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709`, `/home`, etc.)
   - Master Boot Record (**MBR**) with Linux type `0x83` detection.
   - Raw filesystem images (without partition tables).
+  - Read-only filesystem signature detection for **LUKS v1/v2 (Encrypted)**, **Btrfs**, **XFS**, **NTFS**, **exFAT**, and **FAT12/16/32**.
 - **Ext2 / Ext3 / Ext4 Filesystem Parser**:
   - Full Ext4 Extents Tree parsing (`ext4_extent_header`, `ext4_extent_idx`, `ext4_extent`) with binary search lookup.
   - Legacy Ext2/3 direct, single, double, and triple indirect block pointer parsing.
@@ -53,9 +54,12 @@ Many traditional Linux drivers for Windows (such as old kernel-mode Ext2Fsd driv
   - Sortable file table (`Name`, `Size`, `Permissions`, `Modified`, `Type`) with debounced current-folder and recursive subfolder search.
   - Built-in text, hex, and image preview pane.
   - Drag-and-drop files and folders directly from Linux to Windows Explorer or Desktop (with multi-select support and zero-temp virtual streaming), plus `Ctrl+C` clipboard copy that works even in Administrator mode.
-  - Cancellable asynchronous single/multi-item extraction with progress bar and automatic partial-file cleanup.
+  - Cancellable asynchronous single/multi-item extraction with progress bar and automatic partial-file cleanup, plus streaming **Export as ZIP Archive**.
+  - Streaming **SHA-256 / MD5 checksum verification** in the Item Inspector.
+  - Persistent **Recent Disk Images** and **Pinned Linux Folder Bookmarks** (`%LOCALAPPDATA%\LinuxReader\bookmarks.json`).
 - **Scriptable CLI**:
-  - Headless inspection, directory listing (`ls`), file viewing (`cat`), and automated extraction (`extract`).
+  - Headless inspection, directory listing (`ls`), file viewing (`cat`), checksums (`hash`), and automated extraction (`extract`).
+  - Optional `--json` structured output for `list-drives`, `list-partitions`, `info`, `ls`, and `hash`.
   - Built-in `create-sample` tool to generate test GPT/Ext4 disk images on Windows without needing Linux or root rights.
 - **Automated CI/CD via GitHub Actions**:
   - Unit and integration tests run on every push and pull request.
@@ -110,7 +114,10 @@ linux-reader-cli cat ubuntu-disk.img 1 /etc/hosts
 # 6. Extract a file or directory safely to Windows
 linux-reader-cli extract ubuntu-disk.img 1 /etc/nginx C:\Users\Naveen\Documents\nginx
 
-# 7. Generate a synthetic sample disk image to test without physical drives
+# 7. Compute SHA-256 and MD5 checksums (optional --json)
+linux-reader-cli hash ubuntu-disk.img 1 /etc/hosts --json
+
+# 8. Generate a synthetic sample disk image to test without physical drives
 linux-reader-cli create-sample sample.img
 ```
 

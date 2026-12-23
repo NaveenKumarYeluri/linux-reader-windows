@@ -25,23 +25,24 @@ Compact orientation guide for AI coding agents. Keep changes minimal, strictly r
 
 - `src/LinuxReader.Core/` (`net11.0`) — Pure filesystem & I/O engine (zero WPF dependency):
   - `IO/`: `SafeDiskStream` (strict `GENERIC_READ` + sector-aligned buffering), `SubStream`, `DeviceManager`, `PhysicalDriveInfo`
-  - `Partitions/`: `GptReader`, `MbrReader`, `PartitionInfo`, `PartitionScanner`
-  - `Ext4/`: `Ext4Superblock`, `Ext4BlockGroupDescriptor`, `Ext4BlockReader` (extents + direct/single/double/triple indirect), `Ext4FileStream` (binary extent lookup), `Ext4DirectoryReader`, `Ext4FileSystem` (`ListDirectory`, `Search`, cancellable `ExtractFile`/`ExtractDirectory`/`ExtractTransferPlan`), `Ext4Item` (`Ext4ItemSorter`, `NormalizeLinuxPath`), `Ext4TransferManifest` (`Ext4TransferPlan`, `GetTopLevelRelativePaths`, sanitization/dedup)
+  - `Partitions/`: `GptReader`, `MbrReader`, `PartitionInfo`, `PartitionScanner`, `FilesystemSignatureDetector` (LUKS v1/v2, Btrfs, XFS, NTFS, exFAT, FAT)
+  - `Ext4/`: `Ext4Superblock`, `Ext4BlockGroupDescriptor`, `Ext4BlockReader` (extents + direct/single/double/triple indirect), `Ext4FileStream` (binary extent lookup), `Ext4DirectoryReader`, `Ext4FileSystem` (`ListDirectory`, `Search`, cancellable `ExtractFile`/`ExtractDirectory`/`ExtractTransferPlan`/`ExtractTransferPlanToZip`), `Ext4Item` (`Ext4ItemSorter`, `NormalizeLinuxPath`), `Ext4TransferManifest` (`Ext4TransferPlan`, `GetTopLevelRelativePaths`, sanitization/dedup), `FileHashUtility` (streaming SHA-256 & MD5)
+  - `Settings/`: `UserBookmarksStore` (JSON recent images & pinned Linux paths)
   - `Versioning/`: `AppUpdateChecker` (SemVer parser, GitHub Release JSON parser, `https://github.com` URL sanitizer, async update check)
   - `SampleImageGenerator.cs` — Synthetic GPT/Ext4 image builder used by CLI & tests
-- `src/LinuxReader.Cli/` (`net11.0`) — `Program.cs` (`linux-reader-cli`: `list-drives`, `list-partitions`, `info`, `ls`, `cat`, `extract`, `create-sample`)
+- `src/LinuxReader.Cli/` (`net11.0`) — `Program.cs` (`linux-reader-cli`: `list-drives`, `list-partitions`, `info`, `ls`, `cat`, `hash`, `extract`, `create-sample`; supports `--json`)
 - `src/LinuxReader.Gui/` (`net11.0-windows`, WPF):
-  - `MainWindow.xaml(.cs)` — Drive/partition picker, directory tree, breadcrumb + `Ctrl+L` path bar, debounced/recursive search (`ChkSearchSubfolders`), sortable `LstFiles`, preview pane (text/hex/image), drag-and-drop (`DragDrop/VirtualFileDataObject.cs`, `PartitionSession.cs`), `Ctrl+C` clipboard staging (works in Admin mode where UAC/UIPI blocks drag-and-drop), async export (`PbExport`, `BtnCancelExport`), `Ctrl+0` / `BtnResetWindow`, `BtnVersionInfo` badge
+  - `MainWindow.xaml(.cs)` — Drive/partition picker, directory tree, breadcrumb + `Ctrl+L` path bar, bookmarks/recent images (`BtnTogglePin`, `BtnBookmarks`), debounced/recursive search (`ChkSearchSubfolders`), sortable `LstFiles`, preview pane (text/hex/image + `BtnComputeHash`), drag-and-drop (`DragDrop/VirtualFileDataObject.cs`, `PartitionSession.cs`), `Ctrl+C` clipboard staging (works in Admin mode where UAC/UIPI blocks drag-and-drop), async folder/ZIP export (`PbExport`, `BtnCancelExport`, `CtxExportZip`), `Ctrl+0` / `BtnResetWindow`, `BtnVersionInfo` badge
   - `AboutWindow.xaml(.cs)` — Version, distribution mode (`Portable Single-File` vs `Installed`), privilege level, runtime info, window size, GitHub Release update checker
   - `WindowStateManager.cs` — Per-monitor DPI window bounds & pane width persistence (`%LOCALAPPDATA%\LinuxReader\window-state.json`), `GetAppVersionDisplay()`, `GetDistributionInfo()`
-- `tests/LinuxReader.Tests/` (`net11.0`, xUnit) — `Ext4Tests`, `PartitionTests`, `SafeDiskStreamTests`, `SubStreamTests`, `TransferManifestTests`, `UpdateCheckerTests`
+- `tests/LinuxReader.Tests/` (`net11.0`, xUnit) — `BookmarksTests`, `Ext4Tests`, `FeatureTests`, `FilesystemSignatureTests`, `PartitionTests`, `SafeDiskStreamTests`, `SubStreamTests`, `TransferManifestTests`, `UpdateCheckerTests`
 
 ## Key Invariants & Gotchas
 
 1. **Read-Only Safety**: Never open drives/images with write flags or modify filesystem metadata.
 2. **Test Project TFM**: `LinuxReader.Tests` targets `net11.0` (not `net11.0-windows`) and cannot reference `LinuxReader.Gui`. Put pure, unit-testable logic in `LinuxReader.Core`.
 3. **UIA Testing on Portable EXE**: Single-file self-contained `LinuxReader.exe` takes >1s to extract/start; poll `$proc.Refresh()` until `$proc.MainWindowHandle -ne [IntPtr]::Zero` before creating `AutomationElement.FromHandle`.
-4. **Key UI Automation IDs**: `ChkSearchSubfolders`, `BtnEditPath`, `BtnResetWindow`, `BtnVersionInfo`, `ColHdrName`, `ColHdrSize`, `ColHdrPermissions`, `ColHdrModified`, `ColHdrType`, `PbExport`, `BtnCancelExport`.
+4. **Key UI Automation IDs**: `ChkSearchSubfolders`, `BtnTogglePin`, `BtnBookmarks`, `BtnEditPath`, `BtnComputeHash`, `TxtDetailHashes`, `BtnResetWindow`, `BtnVersionInfo`, `ColHdrName`, `ColHdrSize`, `ColHdrPermissions`, `ColHdrModified`, `ColHdrType`, `PbExport`, `BtnCancelExport`, `CtxExportZip`.
 5. **Release Version Bump Locations** (keep all in sync before tagging `vX.Y.Z`):
    - `src/LinuxReader.Core/LinuxReader.Core.csproj`
    - `src/LinuxReader.Cli/LinuxReader.Cli.csproj`
