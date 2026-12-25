@@ -22,7 +22,10 @@ public static class GptReader
     {
         partitions = new List<PartitionInfo>();
 
-        if (stream.Length < sectorSize * 34)
+        const int maxPartitionEntries = 4096;
+        const int maxPartitionEntrySize = 4096;
+
+        if (sectorSize <= 0 || stream.Length / sectorSize < 34)
         {
             return false;
         }
@@ -42,17 +45,23 @@ public static class GptReader
             return false;
         }
 
-        long partitionTableLba = BitConverter.ToInt64(headerBytes, 72);
-        int numPartitionEntries = BitConverter.ToInt32(headerBytes, 80);
-        int partitionEntrySize = BitConverter.ToInt32(headerBytes, 84);
+        ulong partitionTableLba = BitConverter.ToUInt64(headerBytes, 72);
+        uint numPartitionEntries = BitConverter.ToUInt32(headerBytes, 80);
+        uint partitionEntrySize = BitConverter.ToUInt32(headerBytes, 84);
 
-        if (numPartitionEntries <= 0 || partitionEntrySize < 128)
+        if (numPartitionEntries == 0 || numPartitionEntries > maxPartitionEntries ||
+            partitionEntrySize < 128 || partitionEntrySize > maxPartitionEntrySize)
         {
             return false;
         }
 
-        long tableOffset = partitionTableLba * sectorSize;
-        if (tableOffset >= stream.Length)
+        if (partitionTableLba > (ulong)(stream.Length / sectorSize))
+        {
+            return false;
+        }
+
+        long tableOffset = (long)partitionTableLba * sectorSize;
+        if (tableOffset < 0 || tableOffset >= stream.Length)
         {
             return false;
         }
@@ -60,10 +69,10 @@ public static class GptReader
         stream.Seek(tableOffset, SeekOrigin.Begin);
         byte[] entryBytes = new byte[partitionEntrySize];
 
-        for (int i = 0; i < numPartitionEntries; i++)
+        for (uint i = 0; i < numPartitionEntries; i++)
         {
-            int entryRead = stream.Read(entryBytes, 0, partitionEntrySize);
-            if (entryRead < partitionEntrySize)
+            int entryRead = stream.Read(entryBytes, 0, (int)partitionEntrySize);
+            if (entryRead < (int)partitionEntrySize)
             {
                 break;
             }
@@ -74,11 +83,22 @@ public static class GptReader
                 continue; // Unused partition entry
             }
 
-            long startLba = BitConverter.ToInt64(entryBytes, 32);
-            long endLba = BitConverter.ToInt64(entryBytes, 40);
-            long sectorCount = (endLba >= startLba) ? (endLba - startLba + 1) : 0;
-            long startOffset = startLba * sectorSize;
-            long length = sectorCount * sectorSize;
+            ulong startLba = BitConverter.ToUInt64(entryBytes, 32);
+            ulong endLba = BitConverter.ToUInt64(entryBytes, 40);
+            if (endLba < startLba || startLba > (ulong)(stream.Length / sectorSize))
+            {
+                continue;
+            }
+
+            ulong sectorCount = endLba - startLba + 1;
+            long startOffset = (long)startLba * sectorSize;
+            long maxRemainingSectors = (stream.Length - startOffset) / sectorSize;
+            if (sectorCount > (ulong)maxRemainingSectors)
+            {
+                continue;
+            }
+
+            long length = (long)sectorCount * sectorSize;
 
             string partName = Encoding.Unicode.GetString(entryBytes, 56, 72).TrimEnd('\0').Trim();
 
@@ -89,8 +109,8 @@ public static class GptReader
                 PartitionIndex: partitions.Count + 1,
                 Name: string.IsNullOrWhiteSpace(partName) ? typeDescription : partName,
                 PartitionType: "GPT",
-                StartSector: startLba,
-                SectorCount: sectorCount,
+                StartSector: (long)startLba,
+                SectorCount: (long)sectorCount,
                 StartOffset: startOffset,
                 Length: length,
                 FormattedSize: DeviceManager.FormatBytes(length),

@@ -52,7 +52,8 @@ public sealed class Ext4Superblock
     {
         superblock = null!;
 
-        if (stream.Length < partitionOffset + SUPERBLOCK_OFFSET + SUPERBLOCK_SIZE)
+        if (partitionOffset < 0 || stream.Length < SUPERBLOCK_OFFSET + SUPERBLOCK_SIZE ||
+            partitionOffset > stream.Length - (SUPERBLOCK_OFFSET + SUPERBLOCK_SIZE))
         {
             return false;
         }
@@ -71,7 +72,12 @@ public sealed class Ext4Superblock
             return false;
         }
 
+        // Valid Ext4 block sizes are 1 KiB (log=0) through 64 KiB (log=6).
         uint logBlockSize = BitConverter.ToUInt32(raw, 24);
+        if (logBlockSize > 6)
+        {
+            return false;
+        }
         uint blockSize = 1024u << (int)logBlockSize;
 
         uint blocksCountLo = BitConverter.ToUInt32(raw, 4);
@@ -79,9 +85,22 @@ public sealed class Ext4Superblock
         bool is64Bit = (featureIncompat & INCOMPAT_64BIT) != 0;
         uint blocksCountHi = is64Bit ? BitConverter.ToUInt32(raw, 336) : 0;
         ulong totalBlocks = ((ulong)blocksCountHi << 32) | blocksCountLo;
+        uint blocksPerGroup = BitConverter.ToUInt32(raw, 32);
+        uint inodesPerGroup = BitConverter.ToUInt32(raw, 40);
+        ushort inodeSize = BitConverter.ToUInt16(raw, 88);
+
+        if (totalBlocks == 0 || blocksPerGroup == 0 || inodesPerGroup == 0 ||
+            inodeSize < 128 || inodeSize > blockSize)
+        {
+            return false;
+        }
 
         ushort descSize = BitConverter.ToUInt16(raw, 254);
         if (descSize == 0) descSize = 32;
+        if (descSize > 1024)
+        {
+            return false;
+        }
 
         string volName = Encoding.ASCII.GetString(raw, 120, 16).TrimEnd('\0').Trim();
         string lastMounted = Encoding.ASCII.GetString(raw, 136, 64).TrimEnd('\0').Trim();
@@ -96,12 +115,12 @@ public sealed class Ext4Superblock
             BlocksCount = totalBlocks,
             FirstDataBlock = BitConverter.ToUInt32(raw, 20),
             BlockSize = blockSize,
-            BlocksPerGroup = BitConverter.ToUInt32(raw, 32),
-            InodesPerGroup = BitConverter.ToUInt32(raw, 40),
+            BlocksPerGroup = blocksPerGroup,
+            InodesPerGroup = inodesPerGroup,
             Magic = magic,
             State = BitConverter.ToUInt16(raw, 58),
             FirstInode = BitConverter.ToUInt32(raw, 84),
-            InodeSize = BitConverter.ToUInt16(raw, 88),
+            InodeSize = inodeSize,
             FeatureCompat = BitConverter.ToUInt32(raw, 92),
             FeatureIncompat = featureIncompat,
             FeatureRoCompat = BitConverter.ToUInt32(raw, 100),

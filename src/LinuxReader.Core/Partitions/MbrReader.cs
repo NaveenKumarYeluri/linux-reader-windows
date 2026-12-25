@@ -8,7 +8,7 @@ public static class MbrReader
     {
         partitions = new List<PartitionInfo>();
 
-        if (stream.Length < 512)
+        if (sectorSize <= 0 || stream.Length < 512)
         {
             return false;
         }
@@ -54,6 +54,10 @@ public static class MbrReader
 
             long startOffset = (long)startLba * sectorSize;
             long length = (long)sectorCount * sectorSize;
+            if (startOffset < 0 || startOffset >= stream.Length || length <= 0 || length > stream.Length - startOffset)
+            {
+                continue;
+            }
 
             bool isLinux = (type == 0x83);
             string description = GetMbrTypeDescription(type);

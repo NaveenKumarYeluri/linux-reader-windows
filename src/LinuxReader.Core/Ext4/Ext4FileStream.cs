@@ -53,7 +53,7 @@ public sealed class Ext4FileStream : Stream
     {
         EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(buffer);
-        if (offset < 0 || count < 0 || offset + count > buffer.Length)
+        if (offset < 0 || count < 0 || count > buffer.Length - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(count));
         }
@@ -77,22 +77,29 @@ public sealed class Ext4FileStream : Stream
             // Find physical block mapping
             ulong physicalBlock = ResolvePhysicalBlock(logicalBlock);
 
-            if (physicalBlock == 0)
+            if (physicalBlock == 0 || physicalBlock > (ulong)(_partitionStream.Length / _blockSize))
             {
-                // Sparse hole in file: fill with zeroes
+                // Sparse hole or out-of-bounds block: fill with zeroes
                 Array.Clear(buffer, offset + totalRead, chunk);
             }
             else
             {
                 long physicalOffset = (long)(physicalBlock * _blockSize) + blockOffset;
-                lock (_partitionStream)
+                if (physicalOffset < 0 || physicalOffset >= _partitionStream.Length)
                 {
-                    _partitionStream.Seek(physicalOffset, SeekOrigin.Begin);
-                    int r = _partitionStream.Read(buffer, offset + totalRead, chunk);
-                    if (r < chunk)
+                    Array.Clear(buffer, offset + totalRead, chunk);
+                }
+                else
+                {
+                    lock (_partitionStream)
                     {
-                        // End of stream hit unexpectedly
-                        Array.Clear(buffer, offset + totalRead + r, chunk - r);
+                        _partitionStream.Seek(physicalOffset, SeekOrigin.Begin);
+                        int r = _partitionStream.Read(buffer, offset + totalRead, chunk);
+                        if (r < chunk)
+                        {
+                            // End of stream hit unexpectedly
+                            Array.Clear(buffer, offset + totalRead + r, chunk - r);
+                        }
                     }
                 }
             }
@@ -117,7 +124,7 @@ public sealed class Ext4FileStream : Stream
             {
                 hi = mid - 1;
             }
-            else if (logicalBlock >= ext.LogicalBlock + ext.BlockCount)
+            else if (logicalBlock - ext.LogicalBlock >= ext.BlockCount)
             {
                 lo = mid + 1;
             }

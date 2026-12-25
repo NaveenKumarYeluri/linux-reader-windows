@@ -9,7 +9,7 @@ public class PartitionTests
     [Fact]
     public void MbrReader_ParsesLinuxPartition_Correctly()
     {
-        byte[] mbr = new byte[512];
+        byte[] mbr = new byte[512 * 16];
         // Boot signature 0x55, 0xAA
         mbr[510] = 0x55;
         mbr[511] = 0xAA;
@@ -17,8 +17,8 @@ public class PartitionTests
         // Partition 1 at 446 (0x1BE)
         int p1 = 446;
         mbr[p1 + 4] = 0x83; // Linux partition type
-        BitConverter.GetBytes((uint)2048).CopyTo(mbr, p1 + 8);  // Start LBA: 2048
-        BitConverter.GetBytes((uint)100000).CopyTo(mbr, p1 + 12); // Sector count: 100,000
+        BitConverter.GetBytes((uint)2).CopyTo(mbr, p1 + 8);   // Start LBA: 2
+        BitConverter.GetBytes((uint)10).CopyTo(mbr, p1 + 12); // Sector count: 10
 
         using var stream = new MemoryStream(mbr);
         bool success = MbrReader.TryReadPartitions(stream, 512, out var partitions);
@@ -27,16 +27,16 @@ public class PartitionTests
         Assert.Single(partitions);
         Assert.Equal(1, partitions[0].PartitionIndex);
         Assert.True(partitions[0].IsLinux);
-        Assert.Equal(2048, partitions[0].StartSector);
-        Assert.Equal(100000, partitions[0].SectorCount);
-        Assert.Equal(2048 * 512, partitions[0].StartOffset);
+        Assert.Equal(2, partitions[0].StartSector);
+        Assert.Equal(10, partitions[0].SectorCount);
+        Assert.Equal(2 * 512, partitions[0].StartOffset);
     }
 
     [Fact]
     public void GptReader_ParsesLinuxGuidPartition_Correctly()
     {
         int sectorSize = 512;
-        byte[] disk = new byte[sectorSize * 34];
+        byte[] disk = new byte[sectorSize * 40];
 
         // LBA 1: GPT Header
         int gptHeaderOffset = sectorSize;
@@ -48,8 +48,8 @@ public class PartitionTests
         // LBA 2: First partition entry
         int p1Offset = sectorSize * 2;
         GptReader.LinuxFilesystemData.ToByteArray().CopyTo(disk, p1Offset + 0);
-        BitConverter.GetBytes(2048L).CopyTo(disk, p1Offset + 32);  // Start LBA
-        BitConverter.GetBytes(102047L).CopyTo(disk, p1Offset + 40); // End LBA
+        BitConverter.GetBytes(34L).CopyTo(disk, p1Offset + 32); // Start LBA
+        BitConverter.GetBytes(39L).CopyTo(disk, p1Offset + 40); // End LBA (6 sectors)
         Encoding.Unicode.GetBytes("LinuxRoot").CopyTo(disk, p1Offset + 56);
 
         using var stream = new MemoryStream(disk);
@@ -59,7 +59,7 @@ public class PartitionTests
         Assert.Single(partitions);
         Assert.True(partitions[0].IsLinux);
         Assert.Equal("LinuxRoot", partitions[0].Name);
-        Assert.Equal(2048, partitions[0].StartSector);
-        Assert.Equal(100000, partitions[0].SectorCount);
+        Assert.Equal(34, partitions[0].StartSector);
+        Assert.Equal(6, partitions[0].SectorCount);
     }
 }

@@ -165,7 +165,7 @@ public sealed class SafeDiskStream : Stream
     {
         EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(buffer);
-        if (offset < 0 || count < 0 || offset + count > buffer.Length)
+        if (offset < 0 || count < 0 || count > buffer.Length - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(count));
         }

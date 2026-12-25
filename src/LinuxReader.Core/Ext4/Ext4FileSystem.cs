@@ -4,6 +4,9 @@ namespace LinuxReader.Core.Ext4;
 
 public sealed class Ext4FileSystem : IDisposable
 {
+    private const int MaxBlockGroups = 1_048_576;
+    private const long MaxDirectoryBytes = 64L * 1024 * 1024;
+
     private readonly Stream _stream;
     private readonly Ext4Superblock _superblock;
     private readonly List<Ext4BlockGroupDescriptor> _blockGroups;
@@ -30,15 +33,29 @@ public sealed class Ext4FileSystem : IDisposable
             throw new InvalidOperationException("Not a valid Ext2/Ext3/Ext4 filesystem (magic mismatch).");
         }
 
-        // Calculate number of block groups
-        uint numGroups = (uint)((sb.BlocksCount + sb.BlocksPerGroup - 1) / sb.BlocksPerGroup);
+        // Calculate number of block groups with overflow & sanity guards
+        ulong numGroups64 = ((sb.BlocksCount - 1) / sb.BlocksPerGroup) + 1;
+        if (numGroups64 == 0 || numGroups64 > MaxBlockGroups)
+        {
+            throw new InvalidDataException($"Invalid Ext4 block group count: {numGroups64}");
+        }
+        uint numGroups = (uint)numGroups64;
         int descSize = sb.DescriptorSize;
 
         // Block group descriptor table starts immediately after the superblock block
-        ulong bgdtBlock = sb.FirstDataBlock + 1;
+        ulong bgdtBlock = (ulong)sb.FirstDataBlock + 1;
+        if (bgdtBlock > (ulong)(partitionStream.Length / sb.BlockSize))
+        {
+            throw new EndOfStreamException("Block group descriptor table offset is outside partition bounds.");
+        }
         long bgdtOffset = (long)(bgdtBlock * sb.BlockSize);
+        long bgdtBytes = (long)numGroups * descSize;
+        if (bgdtBytes <= 0 || bgdtBytes > partitionStream.Length - bgdtOffset)
+        {
+            throw new EndOfStreamException("Unable to read entire block group descriptor table.");
+        }
 
-        byte[] bgdtBuffer = new byte[numGroups * descSize];
+        byte[] bgdtBuffer = new byte[bgdtBytes];
         partitionStream.Seek(bgdtOffset, SeekOrigin.Begin);
         int read = partitionStream.Read(bgdtBuffer, 0, bgdtBuffer.Length);
         if (read < bgdtBuffer.Length)
@@ -79,7 +96,19 @@ public sealed class Ext4FileSystem : IDisposable
         }
 
         var bg = _blockGroups[(int)group];
-        long offset = (long)(bg.InodeTableBlock * _superblock.BlockSize) + (long)(index * _superblock.InodeSize);
+        if (bg.InodeTableBlock > (ulong)(_stream.Length / _superblock.BlockSize))
+        {
+            throw new EndOfStreamException($"Inode table block {bg.InodeTableBlock} is outside partition bounds.");
+        }
+
+        long tableOffset = (long)(bg.InodeTableBlock * _superblock.BlockSize);
+        long entryOffset = (long)index * _superblock.InodeSize;
+        if (entryOffset < 0 || entryOffset > _stream.Length - tableOffset ||
+            _superblock.InodeSize > _stream.Length - tableOffset - entryOffset)
+        {
+            throw new EndOfStreamException($"Inode {inodeNumber} offset is outside partition bounds.");
+        }
+        long offset = tableOffset + entryOffset;
 
         byte[] buffer = new byte[_superblock.InodeSize];
         lock (_stream)
@@ -107,6 +136,11 @@ public sealed class Ext4FileSystem : IDisposable
 
         var extents = _blockReader.GetExtents(dirInode);
         using var dirStream = new Ext4FileStream(_stream, _superblock.BlockSize, dirInode, extents);
+
+        if (dirStream.Length < 0 || dirStream.Length > MaxDirectoryBytes)
+        {
+            throw new InvalidDataException($"Directory inode {dirInode.InodeNumber} size ({dirStream.Length} bytes) exceeds safety limit.");
+        }
 
         byte[] dirData = new byte[dirStream.Length];
         int read = dirStream.Read(dirData, 0, dirData.Length);
@@ -430,7 +464,8 @@ public sealed class Ext4FileSystem : IDisposable
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(destinationRootFolder);
 
-        Directory.CreateDirectory(destinationRootFolder);
+        string fullRoot = Path.GetFullPath(destinationRootFolder);
+        Directory.CreateDirectory(fullRoot);
 
         ulong completedFileBytes = 0;
         int totalEntries = plan.Entries.Count;
@@ -439,7 +474,7 @@ public sealed class Ext4FileSystem : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entry = plan.Entries[i];
-            string destPath = Path.Combine(destinationRootFolder, entry.RelativePath);
+            string destPath = EnsurePathInsideRoot(fullRoot, entry.RelativePath);
 
             if (entry.IsDirectory)
             {
@@ -500,7 +535,7 @@ public sealed class Ext4FileSystem : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry = plan.Entries[i];
-                string zipEntryName = entry.RelativePath.Replace('\\', '/');
+                string zipEntryName = ValidateAndNormalizeZipPath(entry.RelativePath);
 
                 if (entry.IsDirectory)
                 {
@@ -554,6 +589,42 @@ public sealed class Ext4FileSystem : IDisposable
             }
             throw;
         }
+    }
+
+    private static string EnsurePathInsideRoot(string fullRoot, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+        {
+            throw new InvalidDataException($"Blocked unsafe extraction path: '{relativePath}'");
+        }
+
+        string rootWithSep = fullRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? fullRoot
+            : fullRoot + Path.DirectorySeparatorChar;
+        string combined = Path.GetFullPath(Path.Combine(fullRoot, relativePath));
+        if (!combined.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"Blocked path traversal attempt: '{relativePath}'");
+        }
+
+        return combined;
+    }
+
+    private static string ValidateAndNormalizeZipPath(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+        {
+            throw new InvalidDataException($"Blocked unsafe ZIP entry path: '{relativePath}'");
+        }
+
+        string normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments.Any(s => s == ".." || s == "."))
+        {
+            throw new InvalidDataException($"Blocked unsafe ZIP entry path: '{relativePath}'");
+        }
+
+        return string.Join('/', segments);
     }
 
     private static DateTimeOffset ClampZipTimestamp(DateTimeOffset value)

@@ -35,7 +35,7 @@ Compact orientation guide for AI coding agents. Keep changes minimal, strictly r
   - `MainWindow.xaml(.cs)` — Drive/partition picker, directory tree, breadcrumb + `Ctrl+L` path bar, bookmarks/recent images (`BtnTogglePin`, `BtnBookmarks`), debounced/recursive search (`ChkSearchSubfolders`), sortable `LstFiles`, preview pane (text/hex/image + `BtnComputeHash`), drag-and-drop (`DragDrop/VirtualFileDataObject.cs`, `PartitionSession.cs`), `Ctrl+C` clipboard staging (works in Admin mode where UAC/UIPI blocks drag-and-drop), async folder/ZIP export (`PbExport`, `BtnCancelExport`, `CtxExportZip`), `Ctrl+0` / `BtnResetWindow`, `BtnVersionInfo` badge
   - `AboutWindow.xaml(.cs)` — Version, distribution mode (`Portable Single-File` vs `Installed`), privilege level, runtime info, window size, GitHub Release update checker
   - `WindowStateManager.cs` — Per-monitor DPI window bounds & pane width persistence (`%LOCALAPPDATA%\LinuxReader\window-state.json`), `GetAppVersionDisplay()`, `GetDistributionInfo()`
-- `tests/LinuxReader.Tests/` (`net11.0`, xUnit) — `BookmarksTests`, `Ext4Tests`, `FeatureTests`, `FilesystemSignatureTests`, `PartitionTests`, `SafeDiskStreamTests`, `SubStreamTests`, `TransferManifestTests`, `UpdateCheckerTests`
+- `tests/LinuxReader.Tests/` (`net11.0`, xUnit) — `BookmarksTests`, `Ext4Tests`, `FeatureTests`, `FilesystemSignatureTests`, `PartitionTests`, `SafeDiskStreamTests`, `SecurityTests`, `SubStreamTests`, `TransferManifestTests`, `UpdateCheckerTests`
 
 ## Key Invariants & Gotchas
 
@@ -52,5 +52,10 @@ Compact orientation guide for AI coding agents. Keep changes minimal, strictly r
    - Design-time XAML defaults: `src/LinuxReader.Gui/MainWindow.xaml` (`BtnVersionInfo`), `src/LinuxReader.Gui/AboutWindow.xaml` (`TxtAboutSubtitle`, `TxtValVersion`)
 6. **CI & Releases**:
    - `.github/workflows/ci.yml` — builds, tests, and publishes on `main`/`master` push & PR.
-   - `.github/workflows/release.yml` — triggers on pushing tag `v*`; packages GUI/CLI zips, compiles Inno Setup installer, generates `SHA256SUMS.txt`, publishes GitHub Release.
+   - `.github/workflows/release.yml` — triggers on pushing tag `v*`; packages both `SelfContained-NoDotNet` and `RequiresDotNet11` GUI/CLI zips and Inno Setup installers, generates `SHA256SUMS.txt`, publishes GitHub Release.
 7. **.NET 11 WPF Single-File Gotcha**: Keep `<IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>` in `LinuxReader.Gui.csproj`; without it, `.NET 11` throws `BadImageFormatException` loading mixed-mode `DirectWriteForwarder.dll` on startup.
+8. **Security Invariants**:
+   - Validate untrusted header offsets/sizes with overflow-safe bounds checks (`count > buffer.Length - offset`, `logBlockSize <= 6`, `partitionEntrySize <= 4096`, `MaxExtentDepth = 5`, cycle-checked `visitedBlocks`, `MaxDirectoryBytes = 64 MiB`).
+   - Enforce canonical root-containment (`EnsurePathInsideRoot` / `ValidateAndNormalizeZipPath`) on folder and ZIP extraction.
+   - Warn (default **No**) before launching executable/script extensions via `OpenWithDefaultApp`; stage previews under random GUID subfolders.
+   - Never pass user/install paths to `cmd.exe /c`; use `Remove-Item -LiteralPath` with safe quoting in `installer/Uninstall.ps1`.

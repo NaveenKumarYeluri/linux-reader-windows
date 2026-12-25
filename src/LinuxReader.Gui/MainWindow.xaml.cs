@@ -1363,15 +1363,44 @@ public partial class MainWindow : Window
         }
     }
 
+    private static readonly HashSet<string> DangerousExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+        ".wsf", ".wsh", ".msi", ".msp", ".mst", ".scr", ".pif", ".hta", ".lnk", ".reg",
+        ".cpl", ".dll", ".sys", ".drv", ".ocx", ".jar", ".url", ".scf"
+    };
+
     private void OpenWithDefaultApp(Ext4Item item)
     {
         if (ActiveFileSystem == null || item.IsDirectory) return;
 
         try
         {
-            string tempDir = Path.Combine(Path.GetTempPath(), "LinuxReader_Preview");
-            Directory.CreateDirectory(tempDir);
             string safeName = Ext4TransferPlan.SanitizeWindowsName(Path.GetFileName(item.Name));
+            string ext = Path.GetExtension(safeName);
+            if (DangerousExecutableExtensions.Contains(ext))
+            {
+                string adminNote = DeviceManager.IsAdministrator()
+                    ? "\n\nWARNING: Linux File Reader is running as Administrator — launching this file could run it with elevated privileges."
+                    : string.Empty;
+
+                var confirm = MessageBox.Show(
+                    this,
+                    $"'{safeName}' is an executable or script file ({ext}). Opening it will execute code from this disk image/drive on Windows.{adminNote}\n\nDo you still want to open it?",
+                    "Security Warning — Executable File",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+
+                if (confirm != MessageBoxResult.Yes)
+                {
+                    TxtStatus.Text = $"Canceled opening potentially unsafe file '{safeName}'.";
+                    return;
+                }
+            }
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "LinuxReader_Preview", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
             string tempFilePath = Path.Combine(tempDir, safeName);
 
             TxtStatus.Text = $"Extracting '{item.Name}' to open in Windows...";

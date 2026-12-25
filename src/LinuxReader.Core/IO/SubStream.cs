@@ -19,6 +19,10 @@ public sealed class SubStream : Stream
         ArgumentNullException.ThrowIfNull(baseStream);
         if (baseOffset < 0) throw new ArgumentOutOfRangeException(nameof(baseOffset), "Offset cannot be negative.");
         if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), "Length cannot be negative.");
+        if (baseStream.CanSeek && (baseOffset > baseStream.Length || length > baseStream.Length - baseOffset))
+        {
+            throw new ArgumentOutOfRangeException(nameof(length), "SubStream window exceeds base stream bounds.");
+        }
 
         _baseStream = baseStream;
         _baseOffset = baseOffset;
@@ -62,7 +66,7 @@ public sealed class SubStream : Stream
     {
         EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(buffer);
-        if (offset < 0 || count < 0 || offset + count > buffer.Length)
+        if (offset < 0 || count < 0 || count > buffer.Length - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(count));
         }
